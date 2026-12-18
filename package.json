@@ -2,6 +2,7 @@
   "name": "work-analytics",
   "private": true,
   "version": "0.1.0",
+  "description": "ГестAPPо — внутренний аналитический дашборд для руководителей службы поддержки ЭДО: отсутствия, нарушения графика, чаты и планирование смен",
   "type": "module",
   "dependencies": {
     "fast-xml-parser": "^4.5.3",
