@@ -44,7 +44,10 @@ const BRANCH_TONES = {
   'Администраторы': 'neutral',
 };
 
-const DEFAULT_MANAGER_NAME = 'Бухалов Иван';
+// ФИО руководителя по умолчанию для групп без назначенного руководителя.
+// В репозитории используется нейтральное значение; локально можно задать
+// в .env.local (VITE_DEFAULT_MANAGER_NAME) — файл исключён из git.
+const DEFAULT_MANAGER_NAME = String(import.meta.env.VITE_DEFAULT_MANAGER_NAME || '').trim() || 'Руководитель';
 
 function matches(value, q) {
   return String(value || '').toLowerCase().includes(q);
