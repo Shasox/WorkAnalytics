@@ -10,7 +10,7 @@
 ## Быстрый старт
 
 ```bash
-git clone https://github.com/horizmdan-alt/work-analytics.git
+git clone https://github.com/Shasox/WorkAnalytics.git
 cd work-analytics
 npm install
 npm run dev

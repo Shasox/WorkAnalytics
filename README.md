@@ -46,7 +46,7 @@
 **Требования:** Node.js `^20.19.0 || >=22.12.0` (см. `package.json`), npm, Windows / macOS / Linux. Для живых данных — учётная запись в Saby.
 
 ```bash
-git clone https://github.com/horizmdan-alt/work-analytics.git
+git clone https://github.com/Shasox/WorkAnalytics.git
 cd work-analytics
 npm install
 npm run dev
