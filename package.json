@@ -1,0 +1,30 @@
+{
+  "name": "work-analytics",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "dependencies": {
+    "fast-xml-parser": "^4.5.3",
+    "jszip": "^3.10.1",
+    "lucide-react": "^1.93.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "recharts": "^3.11.3",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.4"
+  },
+  "scripts": {
+    "sync": "node scripts/sync-data.mjs",
+    "saby:sync": "node scripts/saby-sync.mjs",
+    "chats:sync": "node scripts/chats-sync.mjs",
+    "schedule:sync": "node scripts/schedule-violations-sync.mjs",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "predev": "node scripts/sync-data.mjs",
+    "prebuild": "node scripts/sync-data.mjs"
+  }
+}

@@ -1,0 +1,32 @@
+# Зависимости
+node_modules/
+
+# Сборка и сгенерированные данные дашборда
+dist/
+public/data/
+
+# Локальные данные: ФИО и активность сотрудников, история чатов (сотни МБ),
+# выгрузки, отчёты, логи и cookies сессии Saby. Никогда не коммитить.
+data/
+
+# Переменные окружения и локальные настройки
+.env
+.env.*
+!.env.example
+*.local
+
+# Логи и временные файлы
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.tmp
+
+# Редакторы и ОС
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

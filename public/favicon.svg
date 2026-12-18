@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <clipPath id="mouth">
+      <path d="M7 21c14 9 36 9 50 0-2 22-11 34-25 34S9 43 7 21z"/>
+    </clipPath>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#6d7cff"/>
+  <path d="M7 21c14 9 36 9 50 0-2 22-11 34-25 34S9 43 7 21z" fill="#0b1230"/>
+  <g clip-path="url(#mouth)" fill="#ffffff">
+    <rect x="7" y="21" width="9.2" height="15" rx="3.2"/>
+    <rect x="18" y="25" width="9.2" height="15" rx="3.2"/>
+    <rect x="29" y="26.5" width="9.2" height="15" rx="3.2"/>
+    <rect x="40" y="25" width="9.2" height="15" rx="3.2"/>
+    <rect x="51" y="21" width="9.2" height="15" rx="3.2"/>
+    <rect x="15" y="42.5" width="10.5" height="13" rx="3.4"/>
+    <rect x="27.2" y="44.5" width="9.6" height="13" rx="3.4"/>
+    <rect x="38.5" y="42.5" width="10.5" height="13" rx="3.4"/>
+  </g>
+</svg>
