@@ -2858,6 +2858,12 @@ h1, h2, h3, p {
   height: calc(36px + 6 * 46px);
 }
 
+/* «Операторы онлайн» — высота по числу строк, но не больше 5 строк без скролла */
+.table-scroll.table-scroll-operators {
+  height: auto;
+  scrollbar-gutter: auto;
+}
+
 .table-scroll .data-table thead th {
   position: sticky;
   top: 0;

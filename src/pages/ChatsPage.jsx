@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -618,6 +618,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const [chartPanning, setChartPanning] = useState(false);
   const chartBoxRef = useRef(null);
   const chartPanDragRef = useRef(null);
+  const operatorsScrollRef = useRef(null);
+  const [operatorsListMaxHeight, setOperatorsListMaxHeight] = useState(null);
   const [collectOpen, setCollectOpen] = useState(false);
   const [collectMode, setCollectMode] = useState('choose');
   const [uploadFile, setUploadFile] = useState(null);
@@ -1207,6 +1209,42 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       return ids.some((id) => String(id).includes(q));
     });
   }, [operatorRows, query]);
+
+  // «Операторы онлайн»: высота списка подстраивается под число строк, но не
+  // больше 5 строк — при большем числе операторов список скроллится, а высота
+  // остаётся по первым пяти строкам. Высоту первых 5 строк измеряем по факту,
+  // чтобы строки с переносами не обрезались.
+  useLayoutEffect(() => {
+    const wrap = operatorsScrollRef.current;
+    if (!wrap) return undefined;
+    const measure = () => {
+      const head = wrap.querySelector('thead');
+      const rows = [...wrap.querySelectorAll('tbody tr')];
+      const headH = head ? head.getBoundingClientRect().height : 0;
+      const visibleRows = rows.slice(0, 5);
+      const rowsH = visibleRows.reduce((sum, row) => sum + row.getBoundingClientRect().height, 0);
+      if (!headH || !visibleRows.length) {
+        setOperatorsListMaxHeight(null);
+        return;
+      }
+      const next = rows.length > 5 ? `${Math.ceil(headH + rowsH)}px` : null;
+      setOperatorsListMaxHeight((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    let raf = 0;
+    const schedule = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(measure);
+    };
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
+    ro?.observe(wrap);
+    window.addEventListener('resize', schedule);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', schedule);
+    };
+  }, [filteredOperators]);
 
   const topOperators = useMemo(() => {
     if (topMode === 'workload') {
@@ -2518,7 +2556,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
 
       <Card className="table-card">
         <CardHeader
-          title="Операторы в срезе"
+          title="Операторы онлайн"
           actions={
             <div className="search-box">
               <Search size={15} />
@@ -2554,7 +2592,11 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
             }
           />
         ) : (
-          <div className="table-wrap table-scroll">
+          <div
+            ref={operatorsScrollRef}
+            className="table-wrap table-scroll table-scroll-operators"
+            style={operatorsListMaxHeight ? { maxHeight: operatorsListMaxHeight } : undefined}
+          >
             <table className="data-table operators-table">
               <thead>
                 <tr>
@@ -3033,7 +3075,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
         Мониторинг ведётся по выбранной линии «{lineName}» (каналы: {activeLine?.channels?.length || dataset.chats.line?.channels?.length || 4}).
         Сейчас в срезе: {fmtNum(operatorRows.length)} из {(lineData.operators || []).length} операторов линии;
         сотрудники, у которых смена уже закончилась (нет активных чатов, только «Завершённые» за день),
-        в виджет «Операторы в срезе» не попадают. Детализация чатов строится по последнему срезу
+        в виджет «Операторы онлайн» не попадают. Детализация чатов строится по последнему срезу
         выбранного периода: активные чаты и очередь — с ID, клиентом, каналом и статусом,
         завершённые — по дате закрытия (`ByChannelsList`, `by_close + period`). Исторические данные
         из chats_stats.csv (сентябрь) сохранены для сравнения и содержат только агрегаты.
