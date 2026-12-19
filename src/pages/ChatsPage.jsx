@@ -2405,7 +2405,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               onEmployeesChange={setSelectedEmployees}
             />
           </div>
-          <div className="chip-row">
+          <div className="chip-row dynamics-chip-row">
             {CHAT_METRIC_KEYS.map((key) => {
               const active = metrics.includes(key);
               const meta = CHAT_METRICS[key];
@@ -2426,18 +2426,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                 </button>
               );
             })}
-          </div>
-          <div
-            ref={chartBoxRef}
-            className={`chart-box dynamics-chart-box ${chartZoom > 1 && chartZoomAvailable ? 'is-zoomed' : ''} ${chartPanning ? 'is-panning' : ''}`}
-            style={{ height: 280, touchAction: chartZoom > 1 ? 'none' : undefined }}
-            onPointerDown={handleChartPointerDown}
-            onPointerMove={handleChartPointerMove}
-            onPointerUp={endChartPan}
-            onPointerCancel={endChartPan}
-            onDoubleClick={() => { if (chartZoom > 1) resetChartZoom(); }}
-          >
-            <div className="dynamics-chart-toolbar">
+            <div className="dynamics-chip-controls">
               <div
                 className="chart-zoom-controls"
                 role="group"
@@ -2487,10 +2476,9 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               >
                 <span
                   className="chart-time-filter-label"
-                  title="Временной промежуток по МСК для детализации и масштабирования графика"
+                  title="Интервал времени (МСК): выберите начало и конец промежутка для детализации графика"
                 >
-                  <Clock size={12} strokeWidth={2} />
-                  <span>Интервал</span>
+                  <Clock size={13} strokeWidth={2} aria-hidden="true" />
                 </span>
                 <span className="chart-time-pair">
                   <span className="chart-time-cap">с</span>
@@ -2528,6 +2516,17 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                 ) : null}
               </div>
             </div>
+          </div>
+          <div
+            ref={chartBoxRef}
+            className={`chart-box dynamics-chart-box ${chartZoom > 1 && chartZoomAvailable ? 'is-zoomed' : ''} ${chartPanning ? 'is-panning' : ''}`}
+            style={{ height: 280, touchAction: chartZoom > 1 ? 'none' : undefined }}
+            onPointerDown={handleChartPointerDown}
+            onPointerMove={handleChartPointerMove}
+            onPointerUp={endChartPan}
+            onPointerCancel={endChartPan}
+            onDoubleClick={() => { if (chartZoom > 1) resetChartZoom(); }}
+          >
             {chartZoom > 1 && chartZoomAvailable ? (
               <div className="chart-zoom-pan" role="group" aria-label="Сдвиг видимой части диаграммы">
                 <span className="chart-zoom-range-label" title={chartWindow.data[0]?.fullLabel || ''}>
@@ -2551,7 +2550,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
                 data={chartWindow.data}
-                margin={{ top: chartZoom > 1 && chartZoomAvailable ? 54 : 34, right: showCompletedBars ? 2 : 16, bottom: 0, left: -14 }}
+                margin={{ top: chartZoom > 1 && chartZoomAvailable ? 30 : 12, right: showCompletedBars ? 2 : 16, bottom: 0, left: -14 }}
               >
                 <CartesianGrid vertical={false} stroke="rgba(148,163,184,0.12)" />
                 <XAxis

@@ -6434,74 +6434,67 @@ h1, h2, h3, p {
   -webkit-user-select: none;
 }
 
-.dynamics-chart-toolbar {
-  position: absolute;
-  top: 2px;
-  left: 4px;
-  right: 4px;
-  z-index: 3;
-  display: flex;
+.dynamics-chip-row {
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  pointer-events: none;
+  row-gap: 8px;
 }
 
-.dynamics-chart-toolbar > * {
-  pointer-events: auto;
+.dynamics-chip-controls {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .chart-time-filter {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 28px;
-  padding: 0 7px 0 9px;
+  padding: 0 6px 0 7px;
   border-radius: 10px;
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  background: rgba(9, 15, 32, 0.8);
-  box-shadow: 0 4px 14px rgba(2, 6, 18, 0.22);
-  backdrop-filter: blur(6px);
+  border: 1px solid var(--border);
+  background: rgba(12, 19, 39, 0.72);
   color: var(--muted);
+  flex-shrink: 0;
   transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
 }
 
 .chart-time-filter:hover {
-  border-color: rgba(148, 163, 184, 0.28);
+  border-color: var(--border-strong);
 }
 
 .chart-time-filter.is-active {
   border-color: rgba(124, 140, 255, 0.45);
   background: rgba(17, 25, 52, 0.88);
-  box-shadow: 0 0 0 1px rgba(124, 140, 255, 0.08), 0 4px 14px rgba(2, 6, 18, 0.28);
+  box-shadow: 0 0 0 1px rgba(124, 140, 255, 0.08);
 }
 
 .chart-time-filter-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0;
-  color: #aeb9d6;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 22px;
+  color: #8ea0ff;
   cursor: help;
-  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .chart-time-filter-label svg {
-  flex-shrink: 0;
-  color: #8ea0ff;
+  display: block;
   opacity: 0.9;
 }
 
 .chart-time-filter.is-active .chart-time-filter-label {
-  color: #dbe3ff;
+  color: #c7d2fe;
 }
 
 .chart-time-pair {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
 }
 
 .chart-time-cap {
@@ -6512,9 +6505,9 @@ h1, h2, h3, p {
 }
 
 .chart-time-input {
-  width: 66px;
+  width: 60px;
   height: 22px;
-  padding: 0 3px 0 6px;
+  padding: 0 2px 0 5px;
   border-radius: 7px;
   border: 1px solid rgba(148, 163, 184, 0.14);
   background: rgba(15, 22, 43, 0.75);
@@ -6557,13 +6550,13 @@ h1, h2, h3, p {
 }
 
 .chart-time-clear {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   display: grid;
   place-items: center;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 6px;
   background: rgba(148, 163, 184, 0.08);
   color: #9da9c8;
   cursor: pointer;
@@ -6580,18 +6573,24 @@ h1, h2, h3, p {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
+  height: 28px;
+  padding: 0 3px;
+  border-radius: 10px;
   border: 1px solid var(--border);
-  background: rgba(10, 16, 33, 0.72);
-  backdrop-filter: blur(4px);
+  background: rgba(12, 19, 39, 0.72);
+  flex-shrink: 0;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.chart-zoom-controls:hover {
+  border-color: var(--border-strong);
 }
 
 .chart-zoom-scale {
-  min-width: 34px;
+  min-width: 30px;
   padding: 0 2px;
   text-align: center;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 650;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -6600,8 +6599,8 @@ h1, h2, h3, p {
 }
 
 .chart-zoom-btn {
-  width: 21px;
-  height: 21px;
+  width: 20px;
+  height: 20px;
   display: grid;
   place-items: center;
   padding: 0;
@@ -6638,7 +6637,7 @@ h1, h2, h3, p {
 
 .chart-zoom-pan {
   position: absolute;
-  top: 31px;
+  top: 4px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 3;
