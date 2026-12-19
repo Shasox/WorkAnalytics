@@ -437,7 +437,7 @@ function normalizeLiveChatSnapshot(snap, directory = null, arrivals = null) {
     ts,
     day,
     iso: snap.iso || null,
-    source: 'live',
+    source: snap.source === 'upload' ? 'upload' : 'live',
     complete: snap.complete !== false,
     lineKey: lineCfg.key,
     lineFolder: lineCfg.folder,
@@ -474,7 +474,9 @@ function loadChats() {
     result.warnings.push(`История чатов: ${err.message}`);
   }
   // Исторические срезы, загруженные вручную через «Сбор срезов» (XML/XLS/XLSX):
-  // data/uploads/imported/*.json содержат нормализованные снимки операторов.
+  // data/uploads/imported/*.json содержат нормализованные снимки операторов,
+  // а для печатных форм «Список чатов» — ещё и готовые тайминги чатов.
+  const importedChatTimingsByLine = new Map();
   try {
     const importedDir = path.join(ROOT, 'data', 'uploads', 'imported');
     if (fs.existsSync(importedDir)) {
@@ -496,7 +498,21 @@ function loadChats() {
             if (!snap || !/^\d{4}-\d{2}-\d{2}$/.test(String(snap.day || '').slice(0, 10))) continue;
             if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(snap.ts || ''))) continue;
             if (!Array.isArray(snap.operators)) continue;
-            importedByKey.set(`${lineKeyOfSnapshot(snap)}|${snap.ts}`, { ...snap, source: 'live' });
+            const source = snap.source === 'upload' || data?.formType === 'printedChatList' ? 'upload' : 'live';
+            importedByKey.set(`${lineKeyOfSnapshot(snap)}|${snap.ts}`, { ...snap, source });
+          }
+          if (data?.chatTimingsByLine && typeof data.chatTimingsByLine === 'object') {
+            for (const [rawLineKey, list] of Object.entries(data.chatTimingsByLine)) {
+              if (!Array.isArray(list) || !list.length) continue;
+              const lineKey = getChatLine(rawLineKey).key;
+              if (!importedChatTimingsByLine.has(lineKey)) importedChatTimingsByLine.set(lineKey, new Map());
+              const lineMap = importedChatTimingsByLine.get(lineKey);
+              for (const timing of list) {
+                if (!timing || !timing.day) continue;
+                const timingKey = `${timing.uuid || ''}|${timing.id || ''}|${timing.key || ''}`;
+                lineMap.set(timingKey, timing);
+              }
+            }
           }
         } catch { /* некорректный файл импорта пропускаем */ }
       }
@@ -765,17 +781,36 @@ function loadChats() {
     // События возвратов/передач и тайминги считаем по полной истории линии
     // с нормализованными ФИО операторов. Для 2-й ступени тайминги считаются
     // от поступления чата в линию после передачи с 1-й линии.
-    lineResult.handoffs = analyzeChatHandoffs(lineLiveSnaps);
+    const timingSourceSnaps = lineLiveSnaps.filter((snap) => snap.source !== 'upload');
+    lineResult.handoffs = analyzeChatHandoffs(timingSourceSnaps);
     if (lineResult.handoffs.length > 5000) {
       lineResult.handoffs = lineResult.handoffs.slice(-5000);
     }
-    lineResult.chatTimings = buildChatTimings(lineLiveSnaps, {
+    lineResult.chatTimings = buildChatTimings(timingSourceSnaps, {
       secondaryLine: !isPrimary,
       lineFolder: lineCfg.folder,
       lineChannels: lineCfg.channels,
       arrivals: chatArrivals,
       operatorOverrides: chatOperatorOverrides,
     });
+    // Тайминги из загруженных печатных форм «Список чатов»: заменяем возможные
+    // сгенерированные тайминги по тем же чатам и добавляем импортированные.
+    const importedTimingsMap = importedChatTimingsByLine.get(getChatLine(lineCfg.folder).key);
+    if (importedTimingsMap && importedTimingsMap.size) {
+      const importedTimings = [...importedTimingsMap.values()];
+      const importedUuids = new Set(importedTimings.map((t) => String(t.uuid || '').toLowerCase()).filter(Boolean));
+      const importedIds = new Set(importedTimings.map((t) => String(t.id || '')).filter(Boolean));
+      lineResult.chatTimings = lineResult.chatTimings.filter((t) => {
+        const uuid = String(t.uuid || '').toLowerCase();
+        if (uuid && importedUuids.has(uuid)) return false;
+        if (!uuid && importedIds.has(String(t.id || ''))) return false;
+        return true;
+      }).concat(importedTimings);
+      lineResult.chatTimings.sort((a, b) => (
+        String(a.day || '').localeCompare(String(b.day || ''))
+        || String(a.key || '').localeCompare(String(b.key || ''))
+      ));
+    }
     if (lineResult.chatTimings.length > 5000) {
       lineResult.chatTimings = lineResult.chatTimings.slice(0, 5000);
     }
@@ -783,6 +818,9 @@ function loadChats() {
 
     const tailStart = Math.max(0, lineLiveSnaps.length - LIVE_CHAT_TAIL);
     const liveForDataset = lineLiveSnaps.map((snap, i) => {
+      // Загруженные печатные формы «Список чатов» храним целиком (с closedChats),
+      // чтобы историческая детализация выбранного дня показывала импортированные чаты.
+      if (snap.source === 'upload') return snap;
       const keepChatIds = i >= tailStart;
       const isLatest = i === lineLiveSnaps.length - 1;
       if (keepChatIds && isLatest) return snap;

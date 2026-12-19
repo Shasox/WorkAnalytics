@@ -19,7 +19,12 @@ import crypto from 'node:crypto';
 import XLSX from 'xlsx';
 import { XMLParser } from 'fast-xml-parser';
 import { DATA_DIR, ROOT, pad2, readJsonFile, writeJsonFile } from './history.mjs';
-import { CHAT_LINES } from './chats-line.mjs';
+import { CHAT_LINES, getChatLine } from './chats-line.mjs';
+import {
+  PRINTED_CHAT_LIST_MISSING_FIELDS,
+  buildPrintedChatListImport,
+  resolvePrintedChatRoles,
+} from './printed-chat-list.mjs';
 
 export const UPLOADS_DIR = path.join(ROOT, 'data', 'uploads');
 export const IMPORTED_DIR = path.join(UPLOADS_DIR, 'imported');
@@ -344,19 +349,53 @@ function parseDelimitedText(text, delimiter = null) {
   return table ? [table] : [];
 }
 
+/**
+ * Матрица листа по фактическим ячейкам, а не по `!ref`: печатные формы Saby
+ * иногда приходят с устаревшим/урезанным `!ref` (например, `A1:S2` при 50
+ * заполненных строках), из-за чего стандартный `sheet_to_json` теряет данные.
+ * Возвращаем сырые значения ячеек (даты — числа Excel), чтобы не терять секунды.
+ */
+function sheetToRawMatrix(sheet) {
+  let maxRow = 0;
+  let maxCol = 0;
+  for (const key of Object.keys(sheet || {})) {
+    if (!key || key[0] === '!') continue;
+    const m = /^([A-Z]+)(\d+)$/i.exec(key);
+    if (!m) continue;
+    const rowNum = Number(m[2]);
+    if (!Number.isFinite(rowNum)) continue;
+    let colNum = 0;
+    for (const ch of m[1].toUpperCase()) colNum = colNum * 26 + (ch.charCodeAt(0) - 64);
+    if (rowNum > maxRow) maxRow = rowNum;
+    if (colNum > maxCol) maxCol = colNum;
+  }
+  if (!maxRow || !maxCol) return [];
+  const rows = [];
+  for (let r = 1; r <= maxRow; r += 1) {
+    const arr = new Array(maxCol).fill('');
+    let hasValue = false;
+    for (let c = 1; c <= maxCol; c += 1) {
+      const cell = sheet[XLSX.utils.encode_cell({ r: r - 1, c: c - 1 })];
+      if (!cell) continue;
+      let val = cell.v;
+      if (val == null) val = cell.w ?? '';
+      if (val == null) val = '';
+      arr[c - 1] = val;
+      if (String(val).trim() !== '') hasValue = true;
+    }
+    if (hasValue) rows.push(arr);
+  }
+  return rows;
+}
+
 function parseWorkbookBuffer(buffer, filename) {
-  const wb = XLSX.read(buffer, { type: 'buffer', cellDates: false, raw: false });
+  const wb = XLSX.read(buffer, { type: 'buffer', cellDates: false });
   const tables = [];
   for (const sheetName of wb.SheetNames || []) {
     const sheet = wb.Sheets[sheetName];
     if (!sheet) continue;
-    const matrix = XLSX.utils.sheet_to_json(sheet, {
-      header: 1,
-      raw: false,
-      defval: '',
-      blankrows: false,
-      dateNF: 'yyyy-mm-dd hh:mm:ss',
-    });
+    const matrix = sheetToRawMatrix(sheet);
+    if (!matrix.length) continue;
     const table = matrixToTable(sheetName, matrix);
     if (table) tables.push(table);
   }
@@ -487,8 +526,8 @@ function parseDateValue(value) {
     };
   }
   if (typeof value === 'number' && Number.isFinite(value) && value > 20000 && value < 80000) {
-    // Серийный номер Excel (1899-12-30)
-    const ms = Math.round((value - 25569) * 86400 * 1000) + 3 * 60 * 60 * 1000;
+    // Серийный номер Excel (1899-12-30): локальные дата/время без сдвига зоны.
+    const ms = Math.round((value - 25569) * 86400 * 1000);
     const d = new Date(ms);
     return {
       day: `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`,
@@ -497,13 +536,21 @@ function parseDateValue(value) {
   }
   let s = String(value).trim().replace(/\u00A0/g, ' ');
   if (!s) return null;
-  let m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(s);
+  let m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?(?:[.,]\d+)?/.exec(s);
   if (m) return { day: `${m[1]}-${m[2]}-${m[3]}`, time: `${m[4]}:${m[5]}:${m[6] || '00'}` };
   m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
   if (m) return { day: `${m[1]}-${m[2]}-${m[3]}`, time: '00:00:00' };
   m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(s);
   if (m) {
     const day = `${m[3]}-${pad2(m[2])}-${pad2(m[1])}`;
+    const time = `${pad2(m[4] || 0)}:${pad2(m[5] || 0)}:${pad2(m[6] || 0)}`;
+    return { day, time };
+  }
+  m = /^(\d{1,2})[./](\d{1,2})[./](\d{2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(s);
+  if (m) {
+    const yy = Number(m[3]);
+    const yyyy = yy < 70 ? 2000 + yy : 1900 + yy;
+    const day = `${yyyy}-${pad2(m[2])}-${pad2(m[1])}`;
     const time = `${pad2(m[4] || 0)}:${pad2(m[5] || 0)}:${pad2(m[6] || 0)}`;
     return { day, time };
   }
@@ -539,6 +586,45 @@ function lineNameOf(folder) {
 
 function analyzeTable(table, options = {}) {
   const roles = resolveColumnRoles(table.headers);
+  const printedRoles = resolvePrintedChatRoles(table.headers);
+  const printedMatched = Object.keys(printedRoles).length;
+  const isPrintedChatList = Boolean(
+    printedRoles.date
+    && printedRoles.operator
+    && (printedRoles.chatUrl || printedRoles.appealId)
+    && (printedRoles.closedAt || printedRoles.takenAt)
+    && printedRoles.queueSec
+    && printedRoles.solutionSec
+    && printedMatched >= 8
+  );
+  if (isPrintedChatList) {
+    const rows = table.rows || [];
+    const dates = [];
+    const operators = new Set();
+    const lines = new Set();
+    for (const row of rows) {
+      const d = parseDateValue(row[printedRoles.date]);
+      if (d) dates.push(d.day);
+      const op = String(row[printedRoles.operator] ?? '').trim();
+      if (op) operators.add(op);
+      const line = String(row[printedRoles.operatorDept] ?? '').trim();
+      if (line) lines.add(line);
+    }
+    dates.sort();
+    return {
+      roles: printedRoles,
+      printedRoles,
+      formType: 'printedChatList',
+      counters: [],
+      isSnapshotLike: false,
+      dateRange: dates.length ? { from: dates[0], to: dates[dates.length - 1] } : null,
+      operatorsCount: operators.size,
+      linesCount: lines.size,
+      recognizedColumns: Object.fromEntries(Object.entries(printedRoles).map(([k, v]) => [k, v])),
+      detectedFields: Object.keys(printedRoles),
+      missingFields: [...PRINTED_CHAT_LIST_MISSING_FIELDS],
+    };
+  }
   const rows = table.rows || [];
   const dates = [];
   const operators = new Set();
@@ -563,6 +649,7 @@ function analyzeTable(table, options = {}) {
   const isSnapshotLike = hasTime && Boolean(roles.operator) && counters.length >= 2;
   return {
     roles,
+    formType: 'table',
     counters,
     isSnapshotLike,
     dateRange: dates.length ? { from: dates[0], to: dates[dates.length - 1] } : null,
@@ -652,8 +739,8 @@ function safeBaseName(name) {
   return base.replace(/[^\wа-яёА-ЯЁ.-]+/g, '_').slice(0, 60) || 'upload';
 }
 
-export function processUploadedFile({
-  filename, buffer, lineKey = null, lineName = null, dept = null,
+export async function processUploadedFile({
+  filename, buffer, lineKey = null, lineName = null, dept = null, enrichChatAnalysis = true,
 }) {
   const ts = new Date().toISOString();
   const safeName = path.basename(String(filename || 'file'));
@@ -695,13 +782,42 @@ export function processUploadedFile({
   // Выбираем самую содержательную таблицу (обычно лист 1)
   const table = [...parsed.tables].sort((a, b) => (b.rows.length * b.headers.length) - (a.rows.length * a.headers.length))[0];
   const analysis = analyzeTable(table, { lineKey, lineName });
-  const normalized = normalizeSnapshotsFromTable(table, analysis, { lineKey, lineName: lineName || (lineKey ? lineNameOf(lineKey) : ''), dept });
   const id = `${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${crypto.createHash('sha1').update(buffer).digest('hex').slice(0, 8)}`;
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+  let normalized = { snapshots: [], days: [], operatorsCount: 0 };
+  let printedResult = null;
+  if (analysis.formType === 'printedChatList') {
+    const fallbackFolder = resolveLineFolder(lineName || lineKey || '', lineKey || CHAT_LINES[0].folder);
+    try {
+      printedResult = await buildPrintedChatListImport({
+        table,
+        roles: analysis.printedRoles || analysis.roles,
+        fallbackLineFolder: fallbackFolder,
+        enrichChatAnalysis: enrichChatAnalysis !== false,
+      });
+      normalized = {
+        snapshots: printedResult.snapshots,
+        days: printedResult.days,
+        operatorsCount: printedResult.operatorsCount,
+      };
+    } catch (err) {
+      const error = `Не удалось обработать печатную форму «Список чатов»: ${String(err?.message || err).slice(0, 300)}`;
+      appendUploadLog({ ...baseLog, status: 500, ok: false, message: error });
+      return { ok: false, status: 500, error };
+    }
+  } else {
+    normalized = normalizeSnapshotsFromTable(table, analysis, {
+      lineKey,
+      lineName: lineName || (lineKey ? lineNameOf(lineKey) : ''),
+      dept,
+    });
+  }
 
   let importedFile = null;
   let importedSnapshots = 0;
   let importedDays = [];
+  const importedChatTimings = printedResult?.timingsCount || 0;
   if (normalized.snapshots.length) {
     fs.mkdirSync(IMPORTED_DIR, { recursive: true });
     const importFile = path.join(IMPORTED_DIR, `${safeBaseName(safeName)}-${id}.json`);
@@ -710,7 +826,9 @@ export function processUploadedFile({
       filename: safeName,
       uploadedAt: ts,
       parser: parsed.parser,
+      formType: analysis.formType || 'table',
       snapshots: normalized.snapshots,
+      ...(printedResult?.chatTimingsByLine ? { chatTimingsByLine: printedResult.chatTimingsByLine } : {}),
     });
     importedFile = path.relative(ROOT, importFile).replace(/\\/g, '/');
     importedSnapshots = normalized.snapshots.length;
@@ -730,6 +848,18 @@ export function processUploadedFile({
     rowsCount: table.rows.length,
     rows: table.rows.slice(0, 5000),
     analysis,
+    ...(printedResult ? {
+      printedImport: {
+        formType: 'printedChatList',
+        enrichedChats: printedResult.enrichedChats,
+        fallbackChats: printedResult.fallbackChats,
+        canEnrich: printedResult.canEnrich,
+        enrichmentErrors: printedResult.enrichmentErrors.slice(0, 100),
+        missingFields: printedResult.missingFields,
+        items: printedResult.items,
+        rows: printedResult.printedRows,
+      },
+    } : {}),
     importedFile,
     importedSnapshots,
     importedDays,
@@ -745,17 +875,36 @@ export function processUploadedFile({
     columns: table.headers,
     recognizedColumns: analysis.recognizedColumns,
     detectedFields: analysis.detectedFields,
-    dateRange: analysis.dateRange,
-    operatorsCount: analysis.operatorsCount,
+    dateRange: printedResult?.dateRange || analysis.dateRange,
+    operatorsCount: normalized.operatorsCount || analysis.operatorsCount,
     linesCount: analysis.linesCount,
     isSnapshotLike: analysis.isSnapshotLike,
+    formType: analysis.formType || 'table',
+    missingFields: analysis.missingFields || [],
     importedSnapshots,
     importedDays,
+    importedChatTimings,
     importedFile,
+    ...(printedResult ? {
+      printedChatList: {
+        enrichedChats: printedResult.enrichedChats,
+        fallbackChats: printedResult.fallbackChats,
+        canEnrich: printedResult.canEnrich,
+        timings: printedResult.timingsCount,
+        enrichmentErrors: printedResult.enrichmentErrors.slice(0, 50),
+      },
+    } : {}),
     analysisFile: path.relative(ROOT, analysisFile).replace(/\\/g, '/'),
   };
   let message;
-  if (importedSnapshots > 0) {
+  if (printedResult) {
+    const daysText = importedDays.length
+      ? `${importedDays.length} дн. (${importedDays[0]}${importedDays.length > 1 ? `–${importedDays[importedDays.length - 1]}` : ''})`
+      : '—';
+    message = `Печатная форма «Список чатов»: чатов ${printedResult.rowsCount}, проанализировано ${printedResult.enrichedChats}`
+      + `${printedResult.fallbackChats ? `, по данным формы ${printedResult.fallbackChats}` : ''}; `
+      + `загружено срезов ${importedSnapshots} за ${daysText}, таймингов чатов ${printedResult.timingsCount}`;
+  } else if (importedSnapshots > 0) {
     message = `Загружено срезов: ${importedSnapshots} за ${importedDays.length} дн. (${importedDays[0]}${importedDays.length > 1 ? `–${importedDays[importedDays.length - 1]}` : ''}), операторов ${normalized.operatorsCount}, строк ${table.rows.length}`;
   } else {
     message = `Файл проанализирован: строк ${table.rows.length}, колонок ${table.headers.length}. Схема срезов операторов не распознана — данные сохранены для анализа`;
@@ -765,9 +914,15 @@ export function processUploadedFile({
     status: 200,
     ok: true,
     rows: table.rows.length,
-    dateRange: analysis.dateRange,
+    dateRange: summary.dateRange,
+    formType: analysis.formType || 'table',
     importedSnapshots,
     importedDays,
+    importedChatTimings,
+    ...(printedResult ? {
+      enrichedChats: printedResult.enrichedChats,
+      fallbackChats: printedResult.fallbackChats,
+    } : {}),
     fileId: id,
     message,
   });
@@ -776,8 +931,10 @@ export function processUploadedFile({
     status: 200,
     summary,
     message,
+    formType: analysis.formType || 'table',
     importedSnapshots,
     importedDays,
+    importedChatTimings,
     analysisFile: summary.analysisFile,
     importedFile,
   };

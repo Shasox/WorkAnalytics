@@ -3116,7 +3116,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                     {collectMode === 'choose'
                       ? 'Выберите действие: загрузить исторические данные или выгрузить отчёт за период'
                       : collectMode === 'upload'
-                        ? 'Загрузить данные · анализ XML / XLS(X)'
+                        ? 'Загрузить данные · анализ XML / XLS(X) и печатных форм Saby'
                         : 'Выгрузить отчёт за период'}
                   </div>
                 </div>
@@ -3142,8 +3142,10 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                   <span className="collect-choice-icon is-upload"><Upload size={22} /></span>
                   <span className="collect-choice-title">Загрузить данные</span>
                   <span className="collect-choice-text">
-                    Приложить XML или XLS(X)-файл: разбор таблицы, анализ колонок и загрузка
-                    исторических срезов в дашборд. Результат попадёт в «Лог загрузок».
+                    Приложить XML или XLS(X)-файл (включая печатную форму Saby «Список чатов»):
+                    разбор таблицы, анализ колонок и загрузка исторических срезов в дашборд;
+                    недостающие в печатной форме метрики дополняются анализом чата по ссылке.
+                    Результат попадёт в «Лог загрузок».
                   </span>
                   <span className="collect-choice-link">Выбрать файл →</span>
                 </button>
@@ -3167,8 +3169,12 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               <div className="collect-body">
                 <div className="collect-hint">
                   Поддерживаются <b>.xml</b> и <b>.xls / .xlsx</b> (до 25 МБ): таблицы Excel, SpreadsheetML,
-                  HTML/CSV-экспорт. Файл разбирается, колонки анализируются; если распознана схема срезов
-                  операторов — данные загружаются в историю и пересобирается дашборд.
+                  HTML/CSV-экспорт и печатная форма Saby <b>«Список чатов»</b> (Дата, Оператор, Время в очереди/
+                  решения, Взята/Завершена/Ответ оператора, Чат, Оценка и др.). Файл разбирается, колонки
+                  анализируются; если распознана схема срезов операторов — данные загружаются в историю и
+                  пересобирается дашборд. Для печатной формы «Список чатов» отсутствующие в ней метрики
+                  (время итерации, количество итераций, сессии/возобновления, ожидание клиента) дополняются
+                  анализом чата по ссылке через Saby EventsList; если чат недоступен — берутся данные формы.
                 </div>
                 <label className="upload-dropzone">
                   <input
@@ -3179,7 +3185,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                   />
                   <Upload size={22} />
                   <span className="upload-dropzone-title">
-                    {uploadFile ? uploadFile.name : 'Приложить XML или XLS(X) файл'}
+                    {uploadFile ? uploadFile.name : 'Приложить XML / XLS(X) / печатную форму «Список чатов»'}
                   </span>
                   <span className="upload-dropzone-sub">
                     {uploadFile
@@ -3231,6 +3237,22 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                         <b>{uploadResult.summary?.parser || '—'}</b>
                       </div>
                     </div>
+                    {uploadResult.summary?.formType === 'printedChatList' ? (
+                      <div className="collect-result-fields">
+                        Печатная форма «Список чатов»: проанализировано чатов{' '}
+                        <b>{fmtNum(uploadResult.summary.printedChatList?.enrichedChats || 0)}</b>
+                        {' '}из {fmtNum(uploadResult.summary.rows || 0)}
+                        {uploadResult.summary.printedChatList?.fallbackChats
+                          ? `, по данным формы без доп. анализа ${fmtNum(uploadResult.summary.printedChatList.fallbackChats)}`
+                          : ''}
+                        {uploadResult.importedChatTimings
+                          ? ` · таймингов чатов ${fmtNum(uploadResult.importedChatTimings)}`
+                          : ''}
+                        {uploadResult.summary.missingFields?.length
+                          ? `. В печатной форме отсутствуют: ${uploadResult.summary.missingFields.join(', ')} — дополнено анализом чата по ссылке.`
+                          : ''}
+                      </div>
+                    ) : null}
                     {uploadResult.summary?.detectedFields?.length ? (
                       <div className="collect-result-fields">
                         Распознанные поля:{' '}
@@ -3238,6 +3260,16 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                           .map(([role, col]) => `${col}`)
                           .filter(Boolean)
                           .join(', ')}
+                      </div>
+                    ) : null}
+                    {uploadResult.summary?.printedChatList?.enrichmentErrors?.length ? (
+                      <div className="collect-result-fields">
+                        Не удалось дополнить анализом ({uploadResult.summary.printedChatList.enrichmentErrors.length}):
+                        {' '}
+                        {uploadResult.summary.printedChatList.enrichmentErrors.slice(0, 5)
+                          .map((item) => `№${item.appealId}: ${item.error}`)
+                          .join('; ')}
+                        {uploadResult.summary.printedChatList.enrichmentErrors.length > 5 ? '…' : ''}
                       </div>
                     ) : null}
                     {uploadResult.importedSnapshots > 0 ? (

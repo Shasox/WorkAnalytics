@@ -586,11 +586,12 @@ function dataApiPlugin() {
                 sendJson(res, 413, { ok: false, error: 'Файл слишком большой (максимум 25 МБ)' });
                 return;
               }
-              const result = uploadMod.processUploadedFile({
+              const result = await uploadMod.processUploadedFile({
                 filename,
                 buffer,
                 lineKey: json.lineKey || null,
                 lineName: json.lineName || null,
+                enrichChatAnalysis: json.enrichChatAnalysis !== false,
               });
               if (!result.ok) {
                 sendJson(res, result.status || 400, result);
