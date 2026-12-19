@@ -218,6 +218,43 @@ export function rangeDaysCount(startDay, endDay) {
 }
 
 /**
+ * Непрерывные полосы покрытия по времени снимков (например, фоновой
+ * выгрузки): серия снимков с паузой ≤ gapMinutes считается одной полосой.
+ */
+export function buildCoverageIntervals(snapshots, gapMinutes = 15) {
+  const gapMs = Math.max(1, Number(gapMinutes) || 15) * 60000;
+  const stamps = [];
+  for (const snap of snapshots || []) {
+    const ms = parseTimestampMs(snap?.iso || snap?.ts);
+    if (ms != null) stamps.push(ms);
+  }
+  const sorted = [...new Set(stamps)].sort((a, b) => a - b);
+  if (!sorted.length) return [];
+  const intervals = [];
+  let startMs = sorted[0];
+  let prevMs = sorted[0];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const ms = sorted[i];
+    if (ms - prevMs <= gapMs) {
+      prevMs = ms;
+    } else {
+      intervals.push({ startMs, endMs: prevMs });
+      startMs = ms;
+      prevMs = ms;
+    }
+  }
+  intervals.push({ startMs, endMs: prevMs });
+  return intervals;
+}
+
+export function isMomentInCoverage(intervals, ms) {
+  if (!Number.isFinite(Number(ms))) return false;
+  return (intervals || []).some(
+    (interval) => ms >= interval.startMs && ms <= interval.endMs,
+  );
+}
+
+/**
  * Шаг агрегации «Динамики показателей» для периода больше одного дня.
  * Для одного дня точки идут по минутным срезам, для диапазона — по
  * 10/15/30/60/120/360/1440-минутным интервалам в зависимости от длительности.

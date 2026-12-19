@@ -40,8 +40,8 @@ import {
 import { CHAT_METRICS, CHAT_METRIC_KEYS } from '../lib/constants';
 import { handoffMeta, summarizeOperatorDay } from '../lib/analytics';
 import {
-  PERIOD_OPTIONS, anchorFromDay, anchorToDay, buildEventTimelineSnapshots, buildRangeSeries,
-  chartStepMinutesForDays, monthLabelRu, rangeDaysCount, rangeForAnchor,
+  PERIOD_OPTIONS, anchorFromDay, anchorToDay, buildCoverageIntervals, buildEventTimelineSnapshots,
+  buildRangeSeries, chartStepMinutesForDays, monthLabelRu, rangeDaysCount, rangeForAnchor,
 } from '../lib/chatFilters';
 import { usePersistentState } from '../lib/persistentState';
 import { fmtDate, fmtDateShort, fmtDateTime, fmtDayLabel, fmtDuration, fmtNum, fmtRange, initials } from '../lib/format';
@@ -1002,9 +1002,10 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     return map;
   }, [scopedTimings]);
 
-  // Для исторических дней, где есть только один снимок печатной формы на
-  // 23:59 (без живых/CSV срезов), строим внутридневную динамику по событиям
-  // таймингов чатов (создание/взятие/ответ/закрытие, шаг 10 минут).
+  // Для исторических дней, где есть только снимок печатной формы (без живых/CSV
+  // срезов), строим внутридневную динамику по событиям таймингов чатов. Для
+  // дней с фоновой выгрузкой живые срезы сохраняем как есть, а по событиям
+  // заполняем только «дырки» — периоды дня без покрытия срезами (шаг 10 минут).
   const chartTimeline = useMemo(() => {
     const snapsByDay = new Map();
     for (const snap of scopedSnapshots) {
@@ -1020,31 +1021,79 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       if (!timingsByDay.has(day)) timingsByDay.set(day, []);
       timingsByDay.get(day).push(t);
     }
+    const todayDay = mskTodayDay();
     const syntheticDays = [];
+    const gapDays = [];
     const syntheticSnapshots = [];
+    const gapSnapshots = [];
+    const GAP_MIN_MS = 15 * 60 * 1000;
     for (const [day, daySnaps] of snapsByDay.entries()) {
-      const uploadOnly = daySnaps.length > 0 && daySnaps.every((snap) => snap.source === 'upload');
-      if (!uploadOnly) continue;
       const dayTimings = timingsByDay.get(day) || [];
       if (!dayTimings.length) continue;
+      const uploadOnly = daySnaps.length > 0 && daySnaps.every((snap) => snap.source === 'upload');
+      if (uploadOnly) {
+        const built = buildEventTimelineSnapshots({ day, timings: dayTimings, stepMinutes: 10 });
+        if (!built.length) continue;
+        syntheticDays.push(day);
+        syntheticSnapshots.push(...built);
+        continue;
+      }
+      const observed = daySnaps.filter((snap) => snap.source !== 'upload' && snap.source !== 'events');
+      if (!observed.length) continue;
+      const intervals = buildCoverageIntervals(observed, 15);
+      if (!intervals.length) continue;
+      const dayStartMs = Date.parse(`${day}T00:00:00+03:00`);
+      const dayEndMs = Date.parse(`${day}T23:59:59+03:00`);
+      const gaps = [];
+      if (intervals[0].startMs - dayStartMs >= GAP_MIN_MS) {
+        gaps.push({ startMs: dayStartMs - 1, endMs: intervals[0].startMs });
+      }
+      for (let i = 1; i < intervals.length; i += 1) {
+        const gapStart = intervals[i - 1].endMs;
+        const gapEnd = intervals[i].startMs;
+        if (gapEnd - gapStart >= GAP_MIN_MS) gaps.push({ startMs: gapStart, endMs: gapEnd });
+      }
+      if (day < todayDay) {
+        const gapStart = intervals[intervals.length - 1].endMs;
+        if (dayEndMs - gapStart >= GAP_MIN_MS) gaps.push({ startMs: gapStart, endMs: dayEndMs + 1 });
+      }
+      if (!gaps.length) continue;
       const built = buildEventTimelineSnapshots({ day, timings: dayTimings, stepMinutes: 10 });
       if (!built.length) continue;
-      syntheticDays.push(day);
-      syntheticSnapshots.push(...built);
+      const gapPoints = built.filter((snap) => {
+        const ms = Date.parse(snap.iso || `${String(snap.ts || '').replace(' ', 'T')}+03:00`);
+        if (!Number.isFinite(ms)) return false;
+        return gaps.some((gap) => ms > gap.startMs && ms < gap.endMs);
+      });
+      if (!gapPoints.length) continue;
+      gapDays.push(day);
+      gapSnapshots.push(...gapPoints);
     }
-    if (!syntheticDays.length) {
-      return { snapshots: scopedSnapshots, eventDays: [], stepMinutes: 10 };
+    if (!syntheticDays.length && !gapDays.length) {
+      return { snapshots: scopedSnapshots, eventDays: [], gapDays: [], stepMinutes: 10 };
     }
     const syntheticSet = new Set(syntheticDays);
+    const gapSet = new Set(gapDays);
     const combined = [
-      ...scopedSnapshots.filter((snap) => !syntheticSet.has(snap.day)),
+      ...scopedSnapshots.filter((snap) => {
+        if (syntheticSet.has(snap.day)) return false;
+        if (gapSet.has(snap.day) && snap.source === 'upload') return false;
+        return true;
+      }),
       ...syntheticSnapshots,
+      ...gapSnapshots,
     ].sort((a, b) => String(a.ts || '').localeCompare(String(b.ts || '')));
-    return { snapshots: combined, eventDays: syntheticDays.sort(), stepMinutes: 10 };
+    return {
+      snapshots: combined,
+      eventDays: syntheticDays.sort(),
+      gapDays: gapDays.sort(),
+      stepMinutes: 10,
+    };
   }, [scopedSnapshots, scopedTimings, rangeStart, rangeEnd]);
 
   const eventTimelineDays = chartTimeline.eventDays;
   const eventTimelineActive = eventTimelineDays.length > 0;
+  const gapTimelineDays = chartTimeline.gapDays;
 
   const chartSnapshots = useMemo(() => {
     const baseSnapshots = chartTimeline.snapshots;
@@ -2095,6 +2144,9 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const eventDaysLabel = eventTimelineDays.length === 1
     ? fmtDate(eventTimelineDays[0])
     : eventTimelineDays.map((d) => `${d.slice(8, 10)}.${d.slice(5, 7)}`).join(', ');
+  const gapDaysLabel = gapTimelineDays.length === 1
+    ? fmtDate(gapTimelineDays[0])
+    : gapTimelineDays.map((d) => `${d.slice(8, 10)}.${d.slice(5, 7)}`).join(', ');
   const showWorkBaseline = hasCompletedMetric && !metrics.includes('inProgress');
   const dynamicsTooltip = (props) => {
     const payload = (props?.payload || []).filter((item) => item?.dataKey !== 'completedCandleBase');
@@ -2345,10 +2397,13 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               </div>
             </>
           ) : null}
-          {hasCompletedMetric || !isSingleDay || eventTimelineActive ? (
+          {hasCompletedMetric || !isSingleDay || eventTimelineActive || gapTimelineDays.length ? (
             <div className="chart-note">
               {eventTimelineActive
                 ? `${isSingleDay ? 'Исторический день' : 'Исторические дни'} ${eventDaysLabel}: динамика построена по событиям чатов (создание, взятие, ответ, закрытие; шаг ${chartTimeline.stepMinutes} мин). `
+                : ''}
+              {gapTimelineDays.length
+                ? `${gapTimelineDays.length === 1 ? 'Пробелы в дне' : 'Пробелы в днях'} ${gapDaysLabel}: дополнены по событиям чатов (шаг ${chartTimeline.stepMinutes} мин), фоновые срезы сохранены. `
                 : ''}
               {!isSingleDay
                 ? `Период ${rangeDays} дн.: данные агрегированы с шагом ${chartStepLabel}. `

@@ -19,7 +19,7 @@ import {
   readJsonFile, readSabyState, saveViolationSnapshot,
 } from './history.mjs';
 import { analyzeChatHandoffs } from './chats-analysis.mjs';
-import { buildChatTimings } from './chat-timings.mjs';
+import { buildChatTimings, parseChatTs } from './chat-timings.mjs';
 import {
   CHAT_LINE, CHAT_LINES, getChatLine, lineKeyOfSnapshot,
 } from './chats-line.mjs';
@@ -43,6 +43,131 @@ const MONTHS = [
   'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
   'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь',
 ];
+
+// Фоновая история чатов пишется раз в минуту. Разрыв больше 15 минут
+// считаем «дыркой» в дне, которую можно дополнить историческим импортом.
+const LIVE_COVERAGE_GAP_MS = 15 * 60 * 1000;
+
+/**
+ * Полосы покрытия фоновой выгрузкой по линии и дню: непрерывные серии
+ * живых снимков (пауза между соседними снимками ≤ 15 минут).
+ */
+export function buildLiveCoverageByDay(rawSnapshots) {
+  const grouped = new Map();
+  for (const snap of rawSnapshots || []) {
+    if (!snap || snap.source === 'upload') continue;
+    const day = String(snap.day || snap.ts || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    const lineKey = lineKeyOfSnapshot(snap);
+    const ms = parseChatTs(snap.iso || snap.ts);
+    if (ms == null) continue;
+    const key = `${lineKey}|${day}`;
+    if (!grouped.has(key)) grouped.set(key, { lineKey, day, stamps: [] });
+    grouped.get(key).stamps.push(ms);
+  }
+  const result = new Map();
+  for (const [key, info] of grouped) {
+    const stamps = [...new Set(info.stamps)].sort((a, b) => a - b);
+    if (!stamps.length) continue;
+    const intervals = [];
+    let startMs = stamps[0];
+    let prevMs = stamps[0];
+    for (let i = 1; i < stamps.length; i += 1) {
+      const ms = stamps[i];
+      if (ms - prevMs <= LIVE_COVERAGE_GAP_MS) {
+        prevMs = ms;
+      } else {
+        intervals.push({ startMs, endMs: prevMs });
+        startMs = ms;
+        prevMs = ms;
+      }
+    }
+    intervals.push({ startMs, endMs: prevMs });
+    result.set(key, { lineKey: info.lineKey, day: info.day, intervals });
+  }
+  return result;
+}
+
+export function isMomentCoveredByLiveCoverage(coverage, ms) {
+  if (!coverage || ms == null || !Number.isFinite(Number(ms))) return false;
+  return (coverage.intervals || []).some(
+    (interval) => ms >= interval.startMs && ms <= interval.endMs,
+  );
+}
+
+function timingMomentForOverlap(t) {
+  if (!t) return null;
+  const keys = t.status === 'transferred'
+    ? ['escalatedAt', 'sessionEndRaw', 'sessionEndAt', 'closedAt', 'takenAt', 'answeredAt', 'createdAt', 'sessionStartRaw', 'sessionStartAt']
+    : ['closedAt', 'sessionEndRaw', 'sessionEndAt', 'takenAt', 'answeredAt', 'createdAt', 'sessionStartRaw', 'sessionStartAt'];
+  for (const key of keys) {
+    const ms = parseChatTs(t[key]);
+    if (ms != null) return ms;
+  }
+  return null;
+}
+
+/**
+ * Слияние импортированных таймингов с живыми:
+ *  - дни без фоновых снимков полностью берутся из импорта (замена старых
+ *    сгенерированных таймингов за этот день);
+ *  - дни, где шла фоновая выгрузка, НЕ перезаписываются: живые тайминги
+ *    сохраняются, а из импорта добавляются только чаты из «дырок» дня
+ *    (время вне полос покрытия живых снимков), которых ещё нет в живых данных.
+ */
+export function mergeImportedChatTimings({
+  liveTimings = [],
+  importedTimings = [],
+  lineKey,
+  liveCoverageByDay,
+}) {
+  let result = [...liveTimings];
+  const pureImported = [];
+  const gapImported = [];
+  for (const timing of importedTimings || []) {
+    if (!timing?.day) continue;
+    const day = String(timing.day).slice(0, 10);
+    const coverage = liveCoverageByDay?.get(`${lineKey}|${day}`);
+    if (!coverage) {
+      pureImported.push(timing);
+      continue;
+    }
+    const momentMs = timingMomentForOverlap(timing);
+    if (momentMs != null && !isMomentCoveredByLiveCoverage(coverage, momentMs)) {
+      gapImported.push(timing);
+    }
+  }
+  if (pureImported.length) {
+    const pureDays = new Set(pureImported.map((t) => String(t.day).slice(0, 10)));
+    result = result.filter((t) => !pureDays.has(String(t?.day || '').slice(0, 10)));
+    result.push(...pureImported);
+  }
+  if (gapImported.length) {
+    const chatKeys = new Set();
+    const addKeys = (timing) => {
+      const uuid = String(timing?.uuid || '').toLowerCase();
+      const id = String(timing?.id || '');
+      if (uuid) chatKeys.add(`u:${uuid}`);
+      if (id) chatKeys.add(`i:${id}`);
+    };
+    for (const timing of result) addKeys(timing);
+    for (const timing of gapImported) {
+      const uuid = String(timing?.uuid || '').toLowerCase();
+      const id = String(timing?.id || '');
+      const keys = [];
+      if (uuid) keys.push(`u:${uuid}`);
+      if (id) keys.push(`i:${id}`);
+      if (keys.some((key) => chatKeys.has(key))) continue;
+      keys.forEach((key) => chatKeys.add(key));
+      result.push(timing);
+    }
+  }
+  result.sort((a, b) => (
+    String(a.day || '').localeCompare(String(b.day || ''))
+    || String(a.key || '').localeCompare(String(b.key || ''))
+  ));
+  return result;
+}
 
 // Переименования подразделений из старых отчётов в актуальные названия Saby
 const LEGACY_DEPT_RENAMES = {
@@ -474,6 +599,10 @@ function loadChats() {
   } catch (err) {
     result.warnings.push(`История чатов: ${err.message}`);
   }
+  // Полосы фоновой выгрузки нужно зафиксировать до добавления импортированных
+  // снимков: для таких дней импорт не перезаписывает живой кусок, а только
+  // дополняет дырки в таймингах/графике.
+  const liveCoverageByDay = buildLiveCoverageByDay(rawLive);
   // Исторические срезы, загруженные вручную через «Сбор срезов» (XML/XLS/XLSX):
   // data/uploads/imported/*.json содержат нормализованные снимки операторов,
   // а для печатных форм «Список чатов» — ещё и готовые тайминги чатов.
@@ -518,6 +647,11 @@ function loadChats() {
         } catch { /* некорректный файл импорта пропускаем */ }
       }
       for (const [key, snap] of importedByKey) {
+        // День, по которому уже шла фоновая выгрузка, не перезаписываем
+        // импортным снимком на 23:59 — живая история остаётся основой,
+        // а импорт дополняет только дырки (см. mergeImportedChatTimings).
+        const coverageKey = `${lineKeyOfSnapshot(snap)}|${String(snap.day || '').slice(0, 10)}`;
+        if (liveCoverageByDay.has(coverageKey)) continue;
         if (existingKeys.has(key)) continue;
         rawLive.push(snap);
         existingKeys.add(key);
@@ -794,26 +928,18 @@ function loadChats() {
       arrivals: chatArrivals,
       operatorOverrides: chatOperatorOverrides,
     });
-    // Тайминги из загруженных печатных форм «Список чатов»: заменяем возможные
-    // сгенерированные тайминги по тем же чатам и добавляем импортированные.
-    const importedTimingsMap = importedChatTimingsByLine.get(getChatLine(lineCfg.folder).key);
+    // Тайминги из загруженных печатных форм «Список чатов»: для дней без
+    // фоновой выгрузки считаем импорт полным источником, а для дней с живыми
+    // снимками сохраняем живые тайминги и только добираем чаты из дырок дня.
+    const lineKey = getChatLine(lineCfg.folder).key;
+    const importedTimingsMap = importedChatTimingsByLine.get(lineKey);
     if (importedTimingsMap && importedTimingsMap.size) {
-      const importedTimings = [...importedTimingsMap.values()];
-      const importedUuids = new Set(importedTimings.map((t) => String(t.uuid || '').toLowerCase()).filter(Boolean));
-      const importedIds = new Set(importedTimings.map((t) => String(t.id || '')).filter(Boolean));
-      lineResult.chatTimings = lineResult.chatTimings.filter((t) => {
-        const uuid = String(t.uuid || '').toLowerCase();
-        if (uuid && importedUuids.has(uuid)) return false;
-        if (!uuid && importedIds.has(String(t.id || ''))) return false;
-        return true;
-      }).concat(importedTimings);
-      lineResult.chatTimings.sort((a, b) => (
-        String(a.day || '').localeCompare(String(b.day || ''))
-        || String(a.key || '').localeCompare(String(b.key || ''))
-      ));
-    }
-    if (lineResult.chatTimings.length > 5000) {
-      lineResult.chatTimings = lineResult.chatTimings.slice(0, 5000);
+      lineResult.chatTimings = mergeImportedChatTimings({
+        liveTimings: lineResult.chatTimings,
+        importedTimings: [...importedTimingsMap.values()],
+        lineKey,
+        liveCoverageByDay,
+      });
     }
     lineResult.lastSnapshotTs = lineLiveSnaps.length ? lineLiveSnaps[lineLiveSnaps.length - 1].ts : null;
 
