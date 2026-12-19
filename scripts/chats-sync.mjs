@@ -36,6 +36,7 @@ import {
   CHAT_TIMELINE_LIMIT, CHAT_TIMELINE_VERSION, loadChatArrivals, saveChatArrivals,
 } from './chat-arrivals.mjs';
 import { loadSabyCookies } from './saby-client.mjs';
+import { appendChatLog, classifyChatError } from './chat-logs.mjs';
 import { syncKpiIfStale } from './kpi-sync.mjs';
 import {
   ensureShifts, findShiftInfo, isShiftActive, loadShiftCache,
@@ -550,7 +551,50 @@ async function syncOneLine({
           };
           arrivalsChanged = true;
         } catch (err) {
-          warnings.push(`история чата #${item.id || item.uuid.slice(0, 8)}: ${errorText(err)}`);
+          const message = errorText(err);
+          const kind = classifyChatError(message);
+          const chatId = item.id || null;
+          try {
+            appendChatLog({
+              source: 'chats-sync',
+              kind,
+              chatId,
+              uuid: item.uuid,
+              lineKey: lineCfg.folder,
+              lineName,
+              url: `https://online.saby.ru/consultations/${item.uuid}`,
+              message,
+            });
+          } catch { /* лог не должен ломать синхронизацию */ }
+          if (kind === 'deleted') {
+            // Удалённый/недоступный чат больше не опрашиваем каждую минуту:
+            // помечаем его финальным в кэше, чтобы не повторять запрос и не
+            // засорять предупреждения фонового сбора.
+            const cached = arrivals[item.uuid] || {};
+            const prevStates = { ...(cached.lineState || {}) };
+            const prevState = prevStates[lineCfg.folder] || {};
+            prevStates[lineCfg.folder] = {
+              ...prevState,
+              final: true,
+              closedAt: prevState.closedAt ?? item.closedAt ?? null,
+              lastSeenTs: item.lastSeenTs || prevState.lastSeenTs || null,
+              fetchedAt: prevState.fetchedAt || null,
+              unavailable: message,
+              unavailableAt: new Date().toISOString(),
+            };
+            arrivals[item.uuid] = {
+              ...cached,
+              lineKey: cached.lineKey || lineCfg.folder,
+              chatId: item.id || cached.chatId || null,
+              closedAt: prevStates[lineCfg.folder].closedAt,
+              final: true,
+              lastSeenTs: item.lastSeenTs || cached.lastSeenTs || null,
+              lineState: prevStates,
+            };
+            arrivalsChanged = true;
+          } else {
+            warnings.push(`история чата #${item.id || item.uuid.slice(0, 8)}: ${message}`);
+          }
         }
       });
     }

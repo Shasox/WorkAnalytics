@@ -6428,21 +6428,126 @@ h1, h2, h3, p {
 
 /* ================= Динамика показателей: масштабирование ================= */
 
+.dynamics-chart-box {
+  position: relative;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dynamics-chart-toolbar {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  right: 4px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.dynamics-chart-toolbar > * {
+  pointer-events: auto;
+}
+
+.chart-time-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 23px;
+  padding: 0 5px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(10, 16, 33, 0.72);
+  backdrop-filter: blur(4px);
+  color: var(--muted);
+}
+
+.chart-time-filter.is-active {
+  border-color: rgba(124, 140, 255, 0.42);
+  background: rgba(20, 28, 56, 0.82);
+}
+
+.chart-time-filter-label {
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+  cursor: help;
+  white-space: nowrap;
+}
+
+.chart-time-input {
+  width: 58px;
+  height: 19px;
+  padding: 0 2px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: rgba(15, 22, 43, 0.68);
+  color: #dbe4fb;
+  font-family: var(--font);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color-scheme: dark;
+}
+
+.chart-time-input:hover {
+  border-color: var(--border-strong);
+}
+
+.chart-time-input:focus {
+  outline: none;
+  border-color: rgba(124, 140, 255, 0.65);
+}
+
+.chart-time-input::-webkit-calendar-picker-indicator {
+  opacity: 0.55;
+  transform: scale(0.72);
+  margin-left: -3px;
+  cursor: pointer;
+}
+
+.chart-time-sep {
+  font-size: 10px;
+  color: var(--muted-2);
+}
+
+.chart-time-clear {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.chart-time-clear:hover {
+  background: rgba(124, 140, 255, 0.16);
+  color: #fff;
+}
+
 .chart-zoom-controls {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 3px;
-  border-radius: 10px;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
   border: 1px solid var(--border);
-  background: rgba(15, 22, 43, 0.55);
+  background: rgba(10, 16, 33, 0.72);
+  backdrop-filter: blur(4px);
 }
 
 .chart-zoom-scale {
-  min-width: 42px;
-  padding: 0 4px;
+  min-width: 34px;
+  padding: 0 2px;
   text-align: center;
-  font-size: 11px;
+  font-size: 9.5px;
   font-weight: 650;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -6451,12 +6556,12 @@ h1, h2, h3, p {
 }
 
 .chart-zoom-btn {
-  width: 26px;
-  height: 26px;
+  width: 21px;
+  height: 21px;
   display: grid;
   place-items: center;
   padding: 0;
-  border-radius: 7px;
+  border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: #c7d0e6;
@@ -6479,11 +6584,6 @@ h1, h2, h3, p {
   color: #9aa8ff;
 }
 
-.dynamics-chart-box {
-  user-select: none;
-  -webkit-user-select: none;
-}
-
 .dynamics-chart-box.is-zoomed {
   cursor: grab;
 }
@@ -6492,36 +6592,40 @@ h1, h2, h3, p {
   cursor: grabbing;
 }
 
-.chart-zoom-bar {
+.chart-zoom-pan {
+  position: absolute;
+  top: 31px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 8px;
+  gap: 6px;
+  width: min(560px, calc(100% - 32px));
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(10, 16, 33, 0.78);
+  backdrop-filter: blur(4px);
 }
 
-.chart-zoom-bar input[type='range'] {
+.chart-zoom-pan input[type='range'] {
   flex: 1;
   min-width: 0;
-  height: 4px;
+  height: 3px;
   accent-color: #7c8cff;
   cursor: pointer;
 }
 
 .chart-zoom-range-label {
-  max-width: 190px;
+  max-width: 112px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10.5px;
+  font-size: 9.5px;
   color: var(--muted-2);
   font-variant-numeric: tabular-nums;
-}
-
-.chart-zoom-hint {
-  margin-top: 5px;
-  font-size: 10.5px;
-  line-height: 1.4;
-  color: var(--muted-2);
 }
 
 /* ================= Детализация по времени: фильтры ================= */

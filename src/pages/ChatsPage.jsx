@@ -217,6 +217,30 @@ function parseSnapshotMoment(snap) {
   };
 }
 
+function parseClockMinutes(value) {
+  const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(String(value || '').trim());
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh > 23 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+function chartRowMinutesOfDay(row) {
+  for (const candidate of [row?.ts, row?.fullLabel, row?.key]) {
+    const m = /(?:^|[ T])(\d{1,2}):(\d{2})(?::\d{2})?/.exec(String(candidate || ''));
+    if (!m) continue;
+    const hh = Number(m[1]);
+    const mm = Number(m[2]);
+    if (hh <= 23 && mm <= 59) return hh * 60 + mm;
+  }
+  const m = /(\d{1,2}):(\d{2})/.exec(String(row?.label || ''));
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  return hh <= 23 && mm <= 59 ? hh * 60 + mm : null;
+}
+
 function addIsoDays(day, delta) {
   const d = new Date(`${String(day || '').slice(0, 10)}T00:00:00Z`);
   if (Number.isNaN(d.getTime())) return day;
@@ -254,9 +278,15 @@ function formatDayDiff(currentValue, prevValue) {
 
 function DayDiffFooter({ value, prevKey, comparison }) {
   if (!comparison) return null;
+  const isClosedPeriod = comparison.mode === 'closed-period';
   if (!comparison.available) {
     return (
-      <span className="day-diff is-empty" title="Нет живых срезов за прошлый день в интервале ±5 минут от этого времени">
+      <span
+        className="day-diff is-empty"
+        title={isClosedPeriod
+          ? 'Нет данных за предыдущий период'
+          : 'Нет живых срезов за прошлый день в интервале ±5 минут от этого времени'}
+      >
         нет данных за {comparison.prevDateLabel}
       </span>
     );
@@ -265,7 +295,10 @@ function DayDiffFooter({ value, prevKey, comparison }) {
   const formatted = formatDayDiff(value, prevValue);
   const DiffIcon = formatted.icon;
   const prevTime = comparison.snapshotTimeLabel || comparison.timeLabel || '';
-  const title = `Прошлый день, ${comparison.prevDateLabel}${prevTime ? ` в ${prevTime}` : ''}${comparison.snapshotTs ? ` (срез ${comparison.snapshotTs})` : ''}: ${fmtNum(prevValue)} · сейчас ${fmtNum(value)}`;
+  const periodLabel = isClosedPeriod
+    ? (Number(comparison.days) > 1 ? 'Прошлый период' : 'Прошлый день')
+    : 'Прошлый день';
+  const title = `${periodLabel}, ${comparison.prevDateLabel}${!isClosedPeriod && prevTime ? ` в ${prevTime}` : ''}${!isClosedPeriod && comparison.snapshotTs ? ` (срез ${comparison.snapshotTs})` : ''}: ${fmtNum(prevValue)} · сейчас ${fmtNum(value)}`;
   return (
     <span className={`day-diff is-${formatted.trend}`} title={title}>
       <DiffIcon size={12} />
@@ -665,6 +698,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const [chartZoom, setChartZoom] = useState(1);
   const [chartPan, setChartPan] = useState(0.5);
   const [chartPanning, setChartPanning] = useState(false);
+  const [chartTimeFrom, setChartTimeFrom] = usePersistentState('chats.chartTimeFrom', '');
+  const [chartTimeTo, setChartTimeTo] = usePersistentState('chats.chartTimeTo', '');
   const chartBoxRef = useRef(null);
   const chartPanDragRef = useRef(null);
   const operatorsScrollRef = useRef(null);
@@ -963,11 +998,72 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const latestRows = latestSnap?.rows || [];
   const totals = latestSnap?.totals || null;
 
-  // Сравнение с прошлым днём в это же время: берём ближайший по времени
-  // живой срез прошлого дня (±5 минут от текущего времени среза), а не
-  // среднее по окну. Среднее давало дробные значения (например, 0,27 чата)
-  // и огромные проценты «прироста» там, где в прошлый день в это время был 0.
+  const timingScopeMatches = (t) => {
+    if (!group && selectedEmployees.length === 0) return true;
+    const g = t.operatorDept || nameToGroup.get(t.operatorName) || '';
+    if (group && g !== group) return false;
+    if (!matchesEmployee(t.operatorName)) return false;
+    return true;
+  };
+
+  const prevRangeInfo = useMemo(() => {
+    const prevEnd = addIsoDays(rangeStart, -1);
+    const prevStart = addIsoDays(prevEnd, -(rangeDays - 1));
+    const prevDateLabel = rangeDays > 1
+      ? `${dayMonthLabel(prevStart)} — ${dayMonthLabel(prevEnd)}`
+      : dayMonthLabel(prevEnd);
+    return { start: prevStart, end: prevEnd, label: prevDateLabel, days: rangeDays };
+  }, [rangeStart, rangeDays]);
+
+  // Сравнение KPI с прошлым днём/периодом.
+  // Для закрытого дня/периода берём итоги предыдущего дня (или периода той же
+  // длины): «Завершено» — по последним срезам/максимуму за день, «Возобновлённые»
+  // — по таймингам. Для текущего (незакрытого) дня — ближайший по времени живой
+  // срез прошлого дня в то же время (±5 минут), без усреднения по окну.
   const prevDayComparison = useMemo(() => {
+    if (isClosedDay) {
+      const { start: prevStart, end: prevEnd, label: prevDateLabel, days } = prevRangeInfo;
+      const prevSnaps = (snapshots || []).filter((snap) => snap?.day >= prevStart && snap.day <= prevEnd);
+      const inPrevRange = (t) => {
+        const day = t.day || String(t.closedAt || t.takenAt || t.createdAt || '').slice(0, 10);
+        return day >= prevStart && day <= prevEnd;
+      };
+      const prevResumedTimings = chatTimings.filter((t) => (
+        t.resumed && inPrevRange(t) && timingScopeMatches(t)
+      ));
+      const hasPrevTimings = chatTimings.some((t) => inPrevRange(t) && timingScopeMatches(t));
+      if (!prevSnaps.length && !prevResumedTimings.length && !hasPrevTimings) {
+        return {
+          available: false,
+          mode: 'closed-period',
+          days,
+          prevDay: prevEnd,
+          prevDateLabel,
+          totals: {},
+        };
+      }
+      const completedByDay = new Map();
+      for (const snap of prevSnaps) {
+        const scoped = applyScopeToSnapshot(snap);
+        const val = Number(scoped?.totals?.completed) || 0;
+        completedByDay.set(snap.day, Math.max(completedByDay.get(snap.day) ?? 0, val));
+      }
+      let completed = 0;
+      for (const val of completedByDay.values()) completed += val;
+      const resumedIds = new Set();
+      for (const t of prevResumedTimings) {
+        const rawTs = t.sessionStartRaw || t.takenAt || t.closedAt || t.lastMessageAt || '';
+        resumedIds.add(String(t.id || rawTs));
+      }
+      return {
+        available: true,
+        mode: 'closed-period',
+        days,
+        prevDay: prevEnd,
+        prevDateLabel,
+        totals: { completed, resumed: resumedIds.size },
+      };
+    }
     if (!latestSnap) return null;
     const curMoment = parseSnapshotMoment(latestSnap);
     if (!curMoment) return null;
@@ -996,6 +1092,19 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     const snapTotals = scopedPrev?.totals || best.snap.totals || {};
     const totals = {};
     for (const key of metricKeys) totals[key] = Number(snapTotals[key]) || 0;
+    const cutoffMs = parseTimingMs(`${prevDay}T${best.moment.fullLabel}+03:00`);
+    const resumedIds = new Set();
+    for (const t of chatTimings) {
+      if (!t.resumed) continue;
+      const rawTs = t.sessionStartRaw || t.takenAt || t.closedAt || t.lastMessageAt || '';
+      const day = t.day || String(rawTs).slice(0, 10);
+      if (day !== prevDay) continue;
+      if (!timingScopeMatches(t)) continue;
+      const ms = parseTimingMs(rawTs) ?? parseTimingMs(`${day} 00:00:00`) ?? 0;
+      if (cutoffMs != null && ms > cutoffMs) continue;
+      resumedIds.add(String(t.id || rawTs));
+    }
+    totals.resumed = resumedIds.size;
     return {
       available: true,
       prevDay,
@@ -1006,7 +1115,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       samples: 1,
       totals,
     };
-  }, [snapshots, latestSnap, group, selectedEmployees, nameToGroup]);
+  }, [isClosedDay, snapshots, latestSnap, group, selectedEmployees, nameToGroup, chatTimings, prevRangeInfo]);
 
   const scopedTimings = useMemo(() => chatTimings.filter((t) => {
     const day = t.day || String(t.closedAt || t.takenAt || t.createdAt || '').slice(0, 10);
@@ -1198,19 +1307,46 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     };
   }), [series, isSingleDay]);
 
-  // Масштабирование «Динамики показателей»: окно из части точек + сдвиг по оси X.
-  // При увеличении масштаба точки расходятся по ширине, ось Y пересчитывает
-  // диапазон по видимому окну; сдвиг — перетаскиванием или ползунком.
-  const chartZoomAvailable = chartData.length >= 4;
+  // Масштабирование «Динамики показателей»: временной интервал детализации
+  // (время МСК) + окно из части точек и сдвиг по оси X. При увеличении
+  // масштаба точки расходятся по ширине, ось Y пересчитывает диапазон по
+  // видимому окну; сдвиг — перетаскиванием или ползунком.
+  const chartTimeFilterActive = Boolean(chartTimeFrom || chartTimeTo);
+  const chartFilteredData = useMemo(() => {
+    if (!chartTimeFilterActive) return chartData;
+    const fromMin = parseClockMinutes(chartTimeFrom);
+    const toMin = parseClockMinutes(chartTimeTo);
+    if (fromMin == null && toMin == null) return chartData;
+    const startMin = fromMin ?? 0;
+    const endMin = toMin ?? (23 * 60 + 59);
+    const overnight = startMin > endMin;
+    return chartData.filter((row) => {
+      const minute = chartRowMinutesOfDay(row);
+      if (minute == null) return false;
+      return overnight
+        ? (minute >= startMin || minute <= endMin)
+        : (minute >= startMin && minute <= endMin);
+    });
+  }, [chartData, chartTimeFrom, chartTimeTo, chartTimeFilterActive]);
+  const chartTimeWindowLabel = useMemo(() => {
+    const fmt = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    const fromMin = parseClockMinutes(chartTimeFrom);
+    const toMin = parseClockMinutes(chartTimeTo);
+    return {
+      fromText: fromMin != null ? fmt(fromMin) : '00:00',
+      toText: toMin != null ? fmt(toMin) : '23:59',
+    };
+  }, [chartTimeFrom, chartTimeTo]);
+  const chartZoomAvailable = chartFilteredData.length >= 4;
   const chartWindow = useMemo(() => {
-    const n = chartData.length;
+    const n = chartFilteredData.length;
     if (!n) return { data: [], start: 0, end: 0, count: 0 };
-    if (chartZoom <= 1.001 || !chartZoomAvailable) return { data: chartData, start: 0, end: n, count: n };
+    if (chartZoom <= 1.001 || !chartZoomAvailable) return { data: chartFilteredData, start: 0, end: n, count: n };
     const count = Math.max(2, Math.min(n, Math.ceil(n / chartZoom)));
     const maxStart = Math.max(0, n - count);
     const start = Math.round(Math.min(1, Math.max(0, chartPan)) * maxStart);
-    return { data: chartData.slice(start, start + count), start, end: start + count, count };
-  }, [chartData, chartZoom, chartPan, chartZoomAvailable]);
+    return { data: chartFilteredData.slice(start, start + count), start, end: start + count, count };
+  }, [chartFilteredData, chartZoom, chartPan, chartZoomAvailable]);
 
   useEffect(() => {
     setChartZoom(1);
@@ -1218,6 +1354,13 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     setChartPanning(false);
     chartPanDragRef.current = null;
   }, [effectiveLineKey, rangeStart, rangeEnd]);
+
+  useEffect(() => {
+    setChartZoom(1);
+    setChartPan(0.5);
+    setChartPanning(false);
+    chartPanDragRef.current = null;
+  }, [chartTimeFrom, chartTimeTo]);
 
   useEffect(() => {
     if (chartZoom <= 1) setChartPan(0.5);
@@ -1233,7 +1376,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [chartData.length]);
+  }, [chartFilteredData.length]);
 
   const canZoomIn = chartZoomAvailable && chartZoom < CHART_ZOOM_LEVELS[CHART_ZOOM_LEVELS.length - 1] - 0.001;
   const canZoomOut = chartZoomAvailable && chartZoom > 1.001;
@@ -2190,6 +2333,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       icon: RotateCcw,
       help: 'Количество чатов с повторными сессиями (возобновлениями) за выбранный период. Клик открывает детализацию чатов с фильтром «Возобновлено».',
       detailKey: 'resumed',
+      compareKey: 'resumed',
     },
   ];
 
@@ -2250,53 +2394,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
 
       <div className="grid grid-2-1">
         <Card>
-          <CardHeader
-            title="Динамика показателей"
-            actions={
-              <div
-                className="chart-zoom-controls"
-                role="group"
-                aria-label="Масштабирование диаграммы «Динамика показателей»"
-              >
-                <span
-                  className="chart-zoom-scale"
-                  title="Масштаб диаграммы. Колесо мыши с Ctrl — изменить масштаб, перетаскивание — сдвинуть видимую часть."
-                >
-                  {Math.round(chartZoom * 100)}%
-                </span>
-                <button
-                  type="button"
-                  className="chart-zoom-btn"
-                  onClick={zoomChartOut}
-                  disabled={!canZoomOut}
-                  title="Уменьшить масштаб"
-                  aria-label="Уменьшить масштаб диаграммы"
-                >
-                  <Minus size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="chart-zoom-btn"
-                  onClick={zoomChartIn}
-                  disabled={!canZoomIn}
-                  title="Увеличить масштаб"
-                  aria-label="Увеличить масштаб диаграммы"
-                >
-                  <Plus size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="chart-zoom-btn chart-zoom-reset"
-                  onClick={resetChartZoom}
-                  disabled={chartZoom <= 1}
-                  title="Сбросить масштаб"
-                  aria-label="Сбросить масштаб диаграммы"
-                >
-                  <RotateCcw size={13} />
-                </button>
-              </div>
-            }
-          />
+          <CardHeader title="Динамика показателей" />
           <div className="scope-filters">
             <ScopeSelects
               group={group}
@@ -2332,17 +2430,121 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           <div
             ref={chartBoxRef}
             className={`chart-box dynamics-chart-box ${chartZoom > 1 && chartZoomAvailable ? 'is-zoomed' : ''} ${chartPanning ? 'is-panning' : ''}`}
-            style={{ height: 300, touchAction: chartZoom > 1 ? 'none' : undefined }}
+            style={{ height: 280, touchAction: chartZoom > 1 ? 'none' : undefined }}
             onPointerDown={handleChartPointerDown}
             onPointerMove={handleChartPointerMove}
             onPointerUp={endChartPan}
             onPointerCancel={endChartPan}
             onDoubleClick={() => { if (chartZoom > 1) resetChartZoom(); }}
           >
+            <div className="dynamics-chart-toolbar">
+              <div
+                className={`chart-time-filter ${chartTimeFilterActive ? 'is-active' : ''}`}
+                role="group"
+                aria-label="Временной интервал детализации диаграммы"
+              >
+                <span
+                  className="chart-time-filter-label"
+                  title="Временной промежуток по МСК для детализации и масштабирования графика"
+                >
+                  Интервал
+                </span>
+                <input
+                  type="time"
+                  className="chart-time-input"
+                  value={chartTimeFrom}
+                  onChange={(e) => setChartTimeFrom(e.target.value)}
+                  aria-label="Начало временного интервала"
+                  title="Начало интервала (время МСК)"
+                />
+                <span className="chart-time-sep">—</span>
+                <input
+                  type="time"
+                  className="chart-time-input"
+                  value={chartTimeTo}
+                  onChange={(e) => setChartTimeTo(e.target.value)}
+                  aria-label="Конец временного интервала"
+                  title="Конец интервала (время МСК)"
+                />
+                {chartTimeFilterActive ? (
+                  <button
+                    type="button"
+                    className="chart-time-clear"
+                    onClick={() => { setChartTimeFrom(''); setChartTimeTo(''); }}
+                    title="Сбросить временной интервал"
+                    aria-label="Сбросить временной интервал"
+                  >
+                    <X size={11} />
+                  </button>
+                ) : null}
+              </div>
+              <div
+                className="chart-zoom-controls"
+                role="group"
+                aria-label="Масштабирование диаграммы «Динамика показателей»"
+              >
+                <span
+                  className="chart-zoom-scale"
+                  title="Масштаб диаграммы. Колесо мыши с Ctrl — изменить масштаб, перетаскивание — сдвинуть видимую часть."
+                >
+                  {Math.round(chartZoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  className="chart-zoom-btn"
+                  onClick={zoomChartOut}
+                  disabled={!canZoomOut}
+                  title="Уменьшить масштаб"
+                  aria-label="Уменьшить масштаб диаграммы"
+                >
+                  <Minus size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="chart-zoom-btn"
+                  onClick={zoomChartIn}
+                  disabled={!canZoomIn}
+                  title="Увеличить масштаб"
+                  aria-label="Увеличить масштаб диаграммы"
+                >
+                  <Plus size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="chart-zoom-btn chart-zoom-reset"
+                  onClick={resetChartZoom}
+                  disabled={chartZoom <= 1}
+                  title="Сбросить масштаб"
+                  aria-label="Сбросить масштаб диаграммы"
+                >
+                  <RotateCcw size={12} />
+                </button>
+              </div>
+            </div>
+            {chartZoom > 1 && chartZoomAvailable ? (
+              <div className="chart-zoom-pan" role="group" aria-label="Сдвиг видимой части диаграммы">
+                <span className="chart-zoom-range-label" title={chartWindow.data[0]?.fullLabel || ''}>
+                  {chartWindow.data[0]?.fullLabel || chartWindow.data[0]?.label || ''}
+                </span>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.001"
+                  value={chartPan}
+                  onChange={(e) => setChartPan(Number(e.target.value))}
+                  aria-label="Сдвиг видимой части диаграммы"
+                  title="Сдвинуть видимую часть диаграммы"
+                />
+                <span className="chart-zoom-range-label" title={chartWindow.data[chartWindow.data.length - 1]?.fullLabel || ''}>
+                  {chartWindow.data[chartWindow.data.length - 1]?.fullLabel || chartWindow.data[chartWindow.data.length - 1]?.label || ''}
+                </span>
+              </div>
+            ) : null}
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
                 data={chartWindow.data}
-                margin={{ top: 10, right: showCompletedBars ? 2 : 16, bottom: 0, left: -14 }}
+                margin={{ top: chartZoom > 1 && chartZoomAvailable ? 52 : 28, right: showCompletedBars ? 2 : 16, bottom: 0, left: -14 }}
               >
                 <CartesianGrid vertical={false} stroke="rgba(148,163,184,0.12)" />
                 <XAxis
@@ -2375,12 +2577,12 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                   <Line
                     key={m}
                     yAxisId="left"
-                    type={m === 'resumed' ? 'linear' : 'monotone'}
+                    type="basis"
                     dataKey={m}
                     name={CHAT_METRICS[m].label}
                     stroke={CHAT_METRICS[m].color}
                     strokeWidth={2.2}
-                    dot={!isSingleDay && chartData.length <= 60 ? { r: 2.5, strokeWidth: 0, fill: CHAT_METRICS[m].color } : false}
+                    dot={!isSingleDay && chartFilteredData.length <= 60 ? { r: 2.5, strokeWidth: 0, fill: CHAT_METRICS[m].color } : false}
                     activeDot={{ r: 4, strokeWidth: 0, fill: CHAT_METRICS[m].color }}
                     isAnimationActive={false}
                   />
@@ -2388,7 +2590,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                 {showWorkBaseline ? (
                   <Line
                     yAxisId="left"
-                    type="monotone"
+                    type="basis"
                     dataKey="inProgress"
                     name="В работе (база для завершённых)"
                     stroke={CHAT_METRICS.inProgress.color}
@@ -2438,34 +2640,14 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               </ComposedChart>
             </ResponsiveContainer>
           </div>
-          {chartZoom > 1 && chartZoomAvailable ? (
-            <>
-              <div className="chart-zoom-bar">
-                <span className="chart-zoom-range-label" title={chartWindow.data[0]?.fullLabel || ''}>
-                  {chartWindow.data[0]?.fullLabel || chartWindow.data[0]?.label || ''}
-                </span>
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.001"
-                  value={chartPan}
-                  onChange={(e) => setChartPan(Number(e.target.value))}
-                  aria-label="Сдвиг видимой части диаграммы"
-                  title="Сдвинуть видимую часть диаграммы"
-                />
-                <span className="chart-zoom-range-label" title={chartWindow.data[chartWindow.data.length - 1]?.fullLabel || ''}>
-                  {chartWindow.data[chartWindow.data.length - 1]?.fullLabel || chartWindow.data[chartWindow.data.length - 1]?.label || ''}
-                </span>
-              </div>
-              <div className="chart-zoom-hint">
-                Масштаб {Math.round(chartZoom * 100)}% · видно точек: {chartWindow.count} из {chartData.length} ·
-                перетаскивайте график мышью или используйте ползунок; двойной клик — сброс.
-              </div>
-            </>
-          ) : null}
-          {hasCompletedMetric || !isSingleDay || eventTimelineActive || gapTimelineDays.length ? (
+          {hasCompletedMetric || !isSingleDay || eventTimelineActive || gapTimelineDays.length || chartTimeFilterActive || (chartZoom > 1 && chartZoomAvailable) ? (
             <div className="chart-note">
+              {chartTimeFilterActive
+                ? `Интервал детализации: ${chartTimeWindowLabel.fromText}–${chartTimeWindowLabel.toText} (МСК), точек: ${chartFilteredData.length} из ${chartData.length}. `
+                : ''}
+              {chartZoom > 1 && chartZoomAvailable
+                ? `Масштаб ${Math.round(chartZoom * 100)}% · видно точек: ${chartWindow.count} из ${chartFilteredData.length}. `
+                : ''}
               {eventTimelineActive
                 ? `${isSingleDay ? 'Исторический день' : 'Исторические дни'} ${eventDaysLabel}: динамика построена по событиям чатов (создание, взятие, ответ, закрытие; шаг ${chartTimeline.stepMinutes} мин). `
                 : ''}
@@ -2497,11 +2679,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
         <Card>
           <CardHeader
             title={topMode === 'workload' ? 'Загруженность операторов' : 'Топ операторов'}
-            subtitle={
-              topMode === 'workload'
-                ? `Среднее число чатов «В работе»${scopeFilterActive ? ` · ${scopeFilterLabel}` : ' за период'}`
-                : `Завершённые чаты${scopeFilterActive ? ` · ${scopeFilterLabel}` : ''}`
-            }
             actions={
               <div className="segmented">
                 <button
@@ -2543,7 +2720,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               }
             />
           ) : (
-            <div className="chart-box" style={{ height: 344 }}>
+            <div className="chart-box" style={{ height: 324 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={topOperators}

@@ -42,6 +42,13 @@ function fmtBytes(bytes) {
   return `${(n / (1024 * 1024)).toFixed(1)} МБ`;
 }
 
+function chatLogKindMeta(entry) {
+  if (entry?.kind === 'deleted') {
+    return { label: 'Удалён / недоступен', tone: 'amber' };
+  }
+  return { label: 'Ошибка истории', tone: 'red' };
+}
+
 function uploadPeriodLabel(entry) {
   if (entry.dateRange?.from) {
     return entry.dateRange.to && entry.dateRange.to !== entry.dateRange.from
@@ -70,6 +77,11 @@ export default function LogsPage({ dataset = null }) {
   const [uploadError, setUploadError] = useState(null);
   const [uploadAvailable, setUploadAvailable] = useState(true);
   const [uploadKind, setUploadKind] = useState('all');
+  const [chatEntries, setChatEntries] = useState([]);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState(null);
+  const [chatAvailable, setChatAvailable] = useState(true);
+  const [chatKind, setChatKind] = useState('all');
 
   const loadLogs = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
@@ -117,6 +129,29 @@ export default function LogsPage({ dataset = null }) {
     }
   }, []);
 
+  const loadChatLogs = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setChatLoading(true);
+    try {
+      const res = await fetch(`/api/chat-logs?limit=500&t=${Date.now()}`, { cache: 'no-store' });
+      if (res.status === 404 || res.status === 405) {
+        setChatAvailable(false);
+        setChatEntries([]);
+        setChatError(null);
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      setChatEntries(Array.isArray(json.entries) ? json.entries : []);
+      setChatAvailable(true);
+      setChatError(null);
+    } catch (err) {
+      setChatError(err?.message || String(err));
+      setChatAvailable(false);
+    } finally {
+      if (!silent) setChatLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadLogs();
     const id = setInterval(() => loadLogs({ silent: true }), 5000);
@@ -129,6 +164,13 @@ export default function LogsPage({ dataset = null }) {
     const id = setInterval(() => loadUploads({ silent: true }), 5000);
     return () => clearInterval(id);
   }, [tab, loadUploads]);
+
+  useEffect(() => {
+    if (tab !== 'chat') return undefined;
+    loadChatLogs();
+    const id = setInterval(() => loadChatLogs({ silent: true }), 5000);
+    return () => clearInterval(id);
+  }, [tab, loadChatLogs]);
 
   const statusCounts = useMemo(() => {
     const map = new Map();
@@ -164,6 +206,21 @@ export default function LogsPage({ dataset = null }) {
     if (uploadKind === 'anomaly') return e.kind === 'anomaly';
     return true;
   }), [uploadEntries, uploadKind]);
+
+  const chatCounts = useMemo(() => {
+    const counts = { all: chatEntries.length, deleted: 0, error: 0 };
+    for (const e of chatEntries) {
+      if (e.kind === 'deleted') counts.deleted += 1;
+      else counts.error += 1;
+    }
+    return counts;
+  }, [chatEntries]);
+
+  const filteredChats = useMemo(() => chatEntries.filter((e) => {
+    if (chatKind === 'deleted') return e.kind === 'deleted';
+    if (chatKind === 'error') return e.kind !== 'deleted';
+    return true;
+  }), [chatEntries, chatKind]);
 
   // Выгрузка данных МПСП: актуальный KPI-снимок и зафиксированные снимки дней.
   const mpsp = dataset?.mpsp || null;
@@ -211,19 +268,21 @@ export default function LogsPage({ dataset = null }) {
     return { audits, lowRatings, ratedChats };
   }, [mpspKpi]);
 
-  const refreshActive = () => (tab === 'uploads' ? loadUploads() : loadLogs());
+  const refreshActive = () => (
+    tab === 'uploads' ? loadUploads() : tab === 'chat' ? loadChatLogs() : loadLogs()
+  );
 
   return (
     <div className="page logs-page">
       <PageHeader
         title="Логи API"
-        subtitle="Запросы по обновлению данных и фоновые задания, а также история загрузок файлов, выгрузок отчётов и выгрузки данных МПСП"
+        subtitle="Запросы по обновлению данных и фоновые задания, история загрузок файлов, выгрузок отчётов, выгрузки данных МПСП и логи чатов"
         actions={
           <button
             type="button"
             className="btn-ghost"
             onClick={refreshActive}
-            disabled={loading || uploadLoading}
+            disabled={loading || uploadLoading || chatLoading}
           >
             <RefreshCw size={14} className={(loading || uploadLoading) ? 'spin' : ''} />
             Обновить
@@ -246,6 +305,14 @@ export default function LogsPage({ dataset = null }) {
         >
           Лог загрузок
           {uploadCounts.all ? <span className="logs-tab-count">{uploadCounts.all}</span> : null}
+        </button>
+        <button
+          type="button"
+          className={tab === 'chat' ? 'is-active' : ''}
+          onClick={() => setTab('chat')}
+        >
+          Логи чатов
+          {chatCounts.all ? <span className="logs-tab-count">{chatCounts.all}</span> : null}
         </button>
         <button
           type="button"
@@ -502,6 +569,113 @@ export default function LogsPage({ dataset = null }) {
             </>
           )}
         </Card>
+      ) : tab === 'chat' ? (
+        <Card className="table-card">
+          <CardHeader
+            title="Логи чатов"
+            subtitle={
+              chatAvailable
+                ? `Показано ${fmtNum(filteredChats.length)} из ${fmtNum(chatEntries.length)} записей · файл data/chat-logs.jsonl · автообновление раз в 5 с`
+                : 'Логи чатов доступны только при запущенном dev-сервере (API /api/chat-logs)'
+            }
+          />
+          {!chatAvailable ? (
+            <EmptyState
+              title="Логи чатов недоступны"
+              text={chatError ? `Не удалось получить журнал: ${chatError}` : 'Запустите npm run dev — ошибки загрузки истории чатов будут записываться автоматически.'}
+            />
+          ) : (
+            <>
+              <div className="scope-filters logs-filters">
+                <div className="logs-filter-block">
+                  <span className="select-label">Тип ошибки</span>
+                  <div className="segmented">
+                    <button type="button" className={chatKind === 'all' ? 'is-active' : ''} onClick={() => setChatKind('all')}>
+                      Все <span className="logs-tab-count">{chatCounts.all}</span>
+                    </button>
+                    <button type="button" className={chatKind === 'deleted' ? 'is-active' : ''} onClick={() => setChatKind('deleted')}>
+                      Удалённые / недоступные <span className="logs-tab-count">{chatCounts.deleted}</span>
+                    </button>
+                    <button type="button" className={chatKind === 'error' ? 'is-active' : ''} onClick={() => setChatKind('error')}>
+                      Прочие ошибки <span className="logs-tab-count">{chatCounts.error}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {filteredChats.length === 0 ? (
+                <EmptyState
+                  title={chatEntries.length ? 'Записей с такими фильтрами нет' : 'Лог чатов пока пуст'}
+                  text={
+                    chatEntries.length
+                      ? 'Выберите другой тип ошибки.'
+                      : 'Ошибки загрузки истории чатов из Saby (Consultation.EventsList), включая удалённые и недоступные чаты, появятся здесь автоматически.'
+                  }
+                />
+              ) : (
+                <div className="table-wrap logs-scroll">
+                  <table className="data-table logs-table chat-logs-table">
+                    <thead>
+                      <tr>
+                        <th>Время</th>
+                        <th>Статус</th>
+                        <th>Чат</th>
+                        <th>Линия</th>
+                        <th className="num">Попыток</th>
+                        <th>Сообщение</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredChats.map((e, idx) => {
+                        const meta = chatLogKindMeta(e);
+                        const uuid = String(e.uuid || '').trim();
+                        const href = e.url || (uuid ? `https://online.saby.ru/consultations/${uuid}` : '');
+                        const chatLabel = e.chatId ? `#${e.chatId}` : (uuid ? uuid.slice(0, 8) : '—');
+                        const attempts = Number(e.attempts) || 1;
+                        const lastAttempt = e.lastAttemptAt && e.lastAttemptAt !== e.ts
+                          ? ` · последняя попытка ${fmtDateTime(e.lastAttemptAt)}`
+                          : '';
+                        return (
+                          <tr key={`${e.ts}-${uuid || e.chatId || idx}-${idx}`}>
+                            <td className="num nowrap">{fmtDateTime(e.ts)}</td>
+                            <td>
+                              <Badge tone={meta.tone} dot>{meta.label}</Badge>
+                            </td>
+                            <td>
+                              <div className="upload-file-cell">
+                                {href ? (
+                                  <a
+                                    className="chat-id-link upload-file-name"
+                                    href={href}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={`Открыть чат в Saby: ${href}`}
+                                  >
+                                    {chatLabel}
+                                  </a>
+                                ) : (
+                                  <span className="upload-file-name">{chatLabel}</span>
+                                )}
+                                {uuid ? <span className="upload-file-meta">{uuid}</span> : null}
+                              </div>
+                            </td>
+                            <td className="nowrap">{e.lineName || e.lineKey || '—'}</td>
+                            <td className="num" title={`Попыток загрузки истории: ${attempts}${lastAttempt}`}>
+                              {fmtNum(attempts)}
+                            </td>
+                            <td>
+                              <span className="logs-message" title={e.message || ''}>{e.message || '—'}</span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
+        </Card>
       ) : (
         <>
           <Card className="table-card logs-mpsp-card">
@@ -657,7 +831,8 @@ export default function LogsPage({ dataset = null }) {
         <ScrollText size={14} />
         В «Журнал запросов» попадают POST-запросы обновления данных (/api/sync, /api/saby/refresh, /api/chats/refresh),
         любые неуспешные ответы API (4xx/5xx) и итоги фоновых заданий. Во вкладку «Лог загрузок» записываются
-        загрузки исторических данных (XML/XLS/XLSX) и выгрузки отчётов из окна «Сбор срезов», а во вкладку
+        загрузки исторических данных (XML/XLS/XLSX) и выгрузки отчётов из окна «Сбор срезов», во вкладку
+        «Логи чатов» — ошибки загрузки истории чатов (включая удалённые и недоступные чаты), а во вкладку
         «Выгрузка МПСП» — сведения о KPI-снимке и зафиксированных снимках закрытых дней.
       </div>
     </div>

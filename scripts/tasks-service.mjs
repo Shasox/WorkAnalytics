@@ -10,6 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { fetchChatRawEvents } from './chats-client.mjs';
+import { appendChatLog, classifyChatError } from './chat-logs.mjs';
 import {
   parseUuid,
   buildExportData,
@@ -368,11 +369,54 @@ export async function analyzeChatLink({ input, dataset = null } = {}) {
   try {
     result = await fetchChatRawEvents({ chatUuid: uuid, includeHidden: true });
   } catch (err) {
-    throw new Error(`Saby не отдал события консультации: ${String(err?.message || err).slice(0, 300)}`);
+    const message = String(err?.message || err).slice(0, 300);
+    try {
+      appendChatLog({
+        source: 'chat-link-analysis',
+        kind: classifyChatError(message),
+        chatId: null,
+        uuid,
+        lineKey: '',
+        lineName: '',
+        url: sourceUrl,
+        message,
+      });
+    } catch { /* ignore */ }
+    throw new Error(`Saby не отдал события консультации: ${message}`);
   }
-  if (!result) throw new Error('Saby не вернул данные EventsList для этой консультации');
+  if (!result) {
+    const message = 'Saby не вернул данные EventsList для этой консультации';
+    try {
+      appendChatLog({
+        source: 'chat-link-analysis',
+        kind: 'error',
+        chatId: null,
+        uuid,
+        lineKey: '',
+        lineName: '',
+        url: sourceUrl,
+        message,
+      });
+    } catch { /* ignore */ }
+    throw new Error(message);
+  }
   const data = buildExportData(result, uuid, sourceUrl);
-  if (!data.events?.length) throw new Error('В консультации нет событий (или нет доступа к чату)');
+  if (!data.events?.length) {
+    const message = 'В консультации нет событий (или нет доступа к чату)';
+    try {
+      appendChatLog({
+        source: 'chat-link-analysis',
+        kind: 'error',
+        chatId: null,
+        uuid,
+        lineKey: '',
+        lineName: '',
+        url: sourceUrl,
+        message,
+      });
+    } catch { /* ignore */ }
+    throw new Error(message);
+  }
 
   const ds = dataset || loadDataset();
   const found = ds ? findTimingForUuid(ds, uuid) : null;

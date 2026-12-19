@@ -625,6 +625,19 @@ function dataApiPlugin() {
         })().catch((e) => sendJson(res, 500, { ok: false, error: String(e?.message || e) }));
       });
 
+      server.middlewares.use('/api/chat-logs', (req, res) => {
+        (async () => {
+          if (req.method !== 'GET') {
+            sendJson(res, 405, { ok: false, error: 'Метод не поддерживается' });
+            return;
+          }
+          const url = new URL(req.url || '/', 'http://localhost');
+          const limit = Math.min(2000, Math.max(1, Number(url.searchParams.get('limit')) || 500));
+          const mod = await loadScriptModule('chat-logs.mjs');
+          sendJson(res, 200, { ok: true, entries: mod.readChatLogs(limit), file: 'data/chat-logs.jsonl' });
+        })().catch((e) => sendJson(res, 500, { ok: false, error: String(e?.message || e) }));
+      });
+
       // «Сбор срезов»: загрузка исторических данных (XML/XLS/XLSX) и выгрузка отчётов
       server.middlewares.use('/api/collect', (req, res) => {
         (async () => {

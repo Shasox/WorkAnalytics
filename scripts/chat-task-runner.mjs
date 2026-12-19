@@ -9,6 +9,7 @@
  */
 import path from 'node:path';
 import { fetchChatRawEvents } from './chats-client.mjs';
+import { appendChatLog, classifyChatError } from './chat-logs.mjs';
 import { buildExportData, writeExportFiles } from './export-chat-events.mjs';
 import {
   EXPORTS_DIR,
@@ -184,6 +185,19 @@ async function runTask(args) {
         emitLog(log.at(-1));
       } catch (err) {
         failed += 1;
+        const errorMessage = String(err?.message || err).slice(0, 400);
+        try {
+          appendChatLog({
+            source: 'chat-task-runner',
+            kind: classifyChatError(errorMessage),
+            chatId: t.id || null,
+            uuid,
+            lineKey: target.lineKey || '',
+            lineName: target.lineName || '',
+            url: sourceUrl,
+            message: errorMessage,
+          });
+        } catch { /* ignore */ }
         item = {
           key: t.key || `${uuid}:${index + 1}`,
           id: t.id || '',
