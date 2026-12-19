@@ -1002,16 +1002,23 @@ function loadChats() {
     lineResult.lastSnapshotTs = lineLiveSnaps.length ? lineLiveSnaps[lineLiveSnaps.length - 1].ts : null;
 
     const tailStart = Math.max(0, lineLiveSnaps.length - LIVE_CHAT_TAIL);
+    // Последний срез каждого дня храним целиком (с chatDetails, closedChats и
+    // queueChats): он используется для «Детализации чатов» за выбранный день,
+    // чтобы исторические живые дни не оставались без списка чатов.
+    const lastIndexByDay = new Map();
+    lineLiveSnaps.forEach((snap, i) => { lastIndexByDay.set(snap.day, i); });
     const liveForDataset = lineLiveSnaps.map((snap, i) => {
       // Загруженные печатные формы «Список чатов» храним целиком (с closedChats),
       // чтобы историческая детализация выбранного дня показывала импортированные чаты.
       if (snap.source === 'upload') return snap;
       const keepChatIds = i >= tailStart;
       const isLatest = i === lineLiveSnaps.length - 1;
-      if (keepChatIds && isLatest) return snap;
+      const isDayLast = lastIndexByDay.get(snap.day) === i;
+      if (isLatest || isDayLast) return snap;
       // ID активных чатов храним у последних 288 срезов, а реестр завершённых
-      // чатов (с клиентами и временем закрытия) — только у самого свежего среза,
-      // чтобы не раздувать dataset.json. Полная история остаётся в JSONL.
+      // чатов (с клиентами и временем закрытия) — у самого свежего среза и
+      // последнего среза каждого дня, чтобы не раздувать dataset.json.
+      // Полная история остаётся в JSONL.
       const rows = snap.rows.map(({ chats, closedChats, chatDetails, ...rest }) => ({
         ...rest,
         ...(keepChatIds ? { chats } : {}),
