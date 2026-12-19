@@ -9,11 +9,12 @@ import EmployeesPage from './pages/EmployeesPage';
 import PlanningPage from './pages/PlanningPage';
 import TelephonyPage from './pages/TelephonyPage';
 import TasksPage from './pages/TasksPage';
+import WorksPage from './pages/WorksPage';
 import LogsPage from './pages/LogsPage';
 
 const DATASET_URL = '/data/dataset.json';
 const PAGES = [
-  'overview', 'violations', 'schedule-violations', 'employees', 'planning', 'chats', 'telephony', 'negatives', 'logs',
+  'overview', 'violations', 'schedule-violations', 'employees', 'planning', 'chats', 'telephony', 'negatives', 'works', 'logs',
 ];
 
 function readHash() {
@@ -444,6 +445,7 @@ export default function App() {
         ) : null}
         {page === 'telephony' ? <TelephonyPage /> : null}
         {page === 'negatives' ? <TasksPage dataset={dataset} onNavigate={navigate} /> : null}
+        {page === 'works' ? <WorksPage initialIndicator={params.indicator || ''} /> : null}
         {page === 'logs' ? <LogsPage dataset={dataset} /> : null}
         {page === 'employees' ? <EmployeesPage dataset={dataset} /> : null}
       </main>

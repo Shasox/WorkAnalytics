@@ -35,12 +35,13 @@ import {
 } from '../lib/constants';
 import { buildPeriodTrend, useViolationSummary } from '../lib/analytics';
 import {
-  fmtDate, fmtDateTime, fmtNum, fmtRange, initials, pct,
+  fmtDate, fmtDateTime, fmtDuration, fmtNum, fmtRange, initials, pct,
 } from '../lib/format';
 import {
   anchorFromDay, dayFromDate, monthLabelRu, rangeForAnchor,
 } from '../lib/chatFilters';
 import { averageMpspScopes, buildMpspDetailRows } from '../lib/mpsp';
+import WorkEditor from '../components/WorkEditor';
 import {
   Card,
   CardHeader,
@@ -109,13 +110,194 @@ function buildKpiMonthUrl(baseUrl, periodKey) {
   }
 }
 
+function fmtClock(sec) {
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n < 0) return '—';
+  const total = Math.round(n);
+  const minutes = Math.floor(total / 60);
+  const rem = total % 60;
+  if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60);
+    return `${hours}:${String(minutes % 60).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  }
+  return `${minutes}:${String(rem).padStart(2, '0')}`;
+}
+
+function problemChatMetric(key, chat, targetLabel = '') {
+  const target = targetLabel ? ` · цель ${targetLabel}` : '';
+  switch (key) {
+    case 'solution': return `Время решения: ${fmtDuration(chat?.solutionSec)}${target}`;
+    case 'iteration': return `Время итерации: ${fmtDuration(chat?.iterationSec)}${target}`;
+    case 'reaction': return `Время реакции: ${fmtDuration(chat?.reactionSec)}${target}`;
+    case 'iterations': return `Количество итераций: ${chat?.iterationsCount ?? '—'}${target}`;
+    case 'resumed': return `Чат возобновлялся${target}`;
+    case 'escalation': return `Эскалация на 2-ю линию${target}`;
+    default: return targetLabel ? `цель ${targetLabel}` : '';
+  }
+}
+
+function problemChatBadge(key, chat) {
+  switch (key) {
+    case 'solution':
+      return { text: fmtClock(chat?.solutionSec), title: `Время решения: ${fmtDuration(chat?.solutionSec)}`, wide: false };
+    case 'iteration':
+      return { text: fmtClock(chat?.iterationSec), title: `Время итерации: ${fmtDuration(chat?.iterationSec)}`, wide: false };
+    case 'reaction':
+      return { text: fmtClock(chat?.reactionSec), title: `Время реакции: ${fmtDuration(chat?.reactionSec)}`, wide: false };
+    case 'iterations':
+      return { text: String(chat?.iterationsCount ?? '—'), title: `Количество итераций: ${chat?.iterationsCount ?? '—'}`, wide: false };
+    case 'resumed':
+      return { text: 'возврат', title: 'Чат возобновлялся', wide: true };
+    case 'escalation':
+      return { text: '2л', title: 'Эскалация на 2-ю линию', wide: false };
+    default:
+      return { text: '—', title: '', wide: false };
+  }
+}
+
+/**
+ * Проблемный чат в модальном окне чатового показателя МПСП: ссылка на чат,
+ * кнопка «Проработка» и раскрывающаяся форма (Причина, Мера, ссылки
+ * «Название — Ссылка», файлы). Сохранение отправляет проработку в
+ * «Задачи → Проработки» (POST /api/works).
+ */
+function ProblemChatWorkItem({
+  chat, indicatorKey, indicatorTitle, indicatorShort, targetLabel,
+  employeeId, employeeName, groupName, indicatorValue, indicatorDetail, periodLabel, onOpenWorks,
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [savedWork, setSavedWork] = useState(null);
+  const chatUrl = chat?.url || (chat?.uuid ? `https://online.saby.ru/consultations/${chat.uuid}` : '');
+  const metricText = problemChatMetric(indicatorKey, chat, targetLabel);
+  const badge = problemChatBadge(indicatorKey, chat);
+  const chatTitle = `Чат № ${chat?.chatId || '—'}${chat?.client ? ` · ${chat.client}` : ''}`;
+  const subParts = [
+    chat?.day ? fmtDate(chat.day) : null,
+    chat?.createdAt ? `в ${String(chat.createdAt).slice(11, 16)}` : null,
+    chat?.channel || null,
+    metricText || null,
+  ].filter(Boolean);
+
+  const handleSave = async (draft) => {
+    const payload = {
+      indicatorKey,
+      indicatorTitle,
+      indicatorShort,
+      targetLabel: targetLabel || '',
+      indicatorValue: indicatorValue || '',
+      indicatorDetail: indicatorDetail || '',
+      metricText,
+      periodLabel: periodLabel || '',
+      employeeId: employeeId != null ? String(employeeId) : null,
+      employeeName,
+      groupName: groupName || null,
+      chat: {
+        chatId: chat?.chatId || null,
+        chatUuid: chat?.uuid || null,
+        chatUrl: chatUrl || null,
+        day: chat?.day || null,
+        client: chat?.client || null,
+        channel: chat?.channel || null,
+        createdAt: chat?.createdAt || null,
+        timingKey: chat?.timingKey || null,
+        segment: chat?.segment ?? null,
+      },
+      reason: draft.reason,
+      measure: draft.measure,
+      links: draft.links,
+      attachments: draft.attachments,
+    };
+    const res = await fetch('/api/works', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    let json = null;
+    try { json = await res.json(); } catch { /* ignore */ }
+    if (!res.ok || !json?.ok || !json?.work) {
+      throw new Error(json?.error || `Не удалось сохранить проработку (HTTP ${res.status})`);
+    }
+    setSavedWork(json.work);
+    setExpanded(false);
+    return json.work;
+  };
+
+  return (
+    <div className={`mpsp-drill-item is-chat-item ${expanded ? 'is-expanded' : ''}`}>
+      <div className="mpsp-drill-item-main">
+        <span
+          className={`mpsp-drill-score is-bad ${badge.wide ? 'is-text' : ''}`}
+          title={badge.title}
+        >
+          {badge.text}
+        </span>
+        <div className="mpsp-drill-item-text">
+          <div className="mpsp-drill-item-title">{chatTitle}</div>
+          <div className="mpsp-drill-item-sub">
+            {subParts.map((part, index) => (
+              <span key={`${index}-${String(part).slice(0, 14)}`}>{part}</span>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="mpsp-drill-links">
+        {chatUrl ? (
+          <a href={chatUrl} target="_blank" rel="noopener noreferrer">Открыть чат</a>
+        ) : (
+          <span className="mpsp-drill-no-link">ссылка на чат не указана</span>
+        )}
+        <button
+          type="button"
+          className={`mpsp-work-toggle ${expanded ? 'is-active' : ''}`}
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+        >
+          Проработка
+        </button>
+      </div>
+      {savedWork && !expanded ? (
+        <div className="mpsp-work-saved">
+          <span>Проработка сохранена</span>
+          {onOpenWorks ? (
+            <button type="button" className="mpsp-work-link-btn" onClick={onOpenWorks}>
+              Открыть «Задачи → Проработки»
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {expanded ? (
+        <div className="mpsp-work-panel">
+          <WorkEditor
+            initial={savedWork ? {
+              reason: savedWork.reason,
+              measure: savedWork.measure,
+              links: savedWork.links,
+              attachments: savedWork.attachments,
+            } : null}
+            onSave={handleSave}
+            onCancel={() => setExpanded(false)}
+            saveLabel="Сохранить проработку"
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * Модальное окно проблемных показателей сотрудника из детализации:
  *   FG   — перечень проблемных аудитов (балл < 90): дата, балл, ссылки на
  *          аудит в Saby и на чат из «Дополнительных полей» карточки аудита;
- *   CSAT — низкие оценки (1–4) по дням и сводка количеств оценок/негативов.
+ *   CSAT — низкие оценки (1–4) по дням и сводка количеств оценок/негативов;
+ *   чатовые показатели (Решение, Итерации, Реакции, Возобновлённые,
+ *   Количество итераций, Эскалация на 2л) — проблемные чаты сотрудника
+ *   с переходом в чат и формой «Проработка».
  */
-function MpspDrillModal({ drill, employee, kpiMeta, fgThreshold, csatThreshold, onClose }) {
+function MpspDrillModal({
+  drill, employee, kpiMeta, fgThreshold, csatThreshold,
+  row = null, indicator = null, indicatorDef = null, periodLabel = '',
+  onNavigate = null, onClose,
+}) {
   useEffect(() => {
     if (!drill) return undefined;
     const onKey = (event) => {
@@ -127,6 +309,14 @@ function MpspDrillModal({ drill, employee, kpiMeta, fgThreshold, csatThreshold, 
 
   if (!drill) return null;
   const isFg = drill.kind === 'fg';
+  const isCsat = drill.kind === 'csat';
+  const isChat = !isFg && !isCsat;
+  const chatIndicatorKey = isChat ? drill.kind : null;
+  const chatIndicatorTitle = indicatorDef?.title || indicator?.title || chatIndicatorKey || '';
+  const chatIndicatorShort = MPSP_FILTER_TITLES[chatIndicatorKey] || chatIndicatorTitle;
+  const chatList = chatIndicatorKey && Array.isArray(row?.problemChats?.[chatIndicatorKey])
+    ? row.problemChats[chatIndicatorKey]
+    : [];
   const audits = Array.isArray(employee?.fgAudits) ? employee.fgAudits : [];
   const lowRatings = Array.isArray(employee?.csatLowRatings) ? employee.csatLowRatings : [];
   const counts = employee?.csatRatingCounts || null;
@@ -137,10 +327,16 @@ function MpspDrillModal({ drill, employee, kpiMeta, fgThreshold, csatThreshold, 
     ? ratingCounts.reduce((sum, value, index) => sum + value * (index + 1), 0) / ratingsTotal
     : null;
   const lowChatsTotal = lowRatings.reduce((sum, item) => sum + (Number(item.count) || 0), 0);
-  const title = isFg ? 'Проблемные аудиты FG' : 'Проблемные чаты CSAT';
+  const title = isFg
+    ? 'Проблемные аудиты FG'
+    : isChat
+      ? `Проблемные чаты: ${chatIndicatorShort}`
+      : 'Проблемные чаты CSAT';
   const targetText = isFg
     ? `FG ${fmtMpspKpiValue(employee?.fg)} · цель ≥ ${fmtMpspKpiValue(fgThreshold)} (80–90 — зачёт 50%)`
-    : `CSAT ${fmtMpspKpiValue(employee?.csat)} · цель > ${fmtMpspKpiValue(csatThreshold)}`;
+    : isChat
+      ? `${chatIndicatorTitle}: ${indicator?.valueText || '—'} · цель ${indicator?.targetLabel || indicatorDef?.targetLabel || '—'}`
+      : `CSAT ${fmtMpspKpiValue(employee?.csat)} · цель > ${fmtMpspKpiValue(csatThreshold)}`;
 
   return (
     <div
@@ -162,8 +358,13 @@ function MpspDrillModal({ drill, employee, kpiMeta, fgThreshold, csatThreshold, 
             <h3>{drill.employeeName}</h3>
             <div className="mpsp-drill-sub">
               <span>{targetText}</span>
-              {employee?.groupName ? <span>{employee.groupName}</span> : null}
-              {kpiMeta?.period ? (
+              {(row?.groupName || employee?.groupName) ? (
+                <span>{row?.groupName || employee?.groupName}</span>
+              ) : null}
+              {isChat && periodLabel ? (
+                <span>период {periodLabel}</span>
+              ) : null}
+              {!isChat && kpiMeta?.period ? (
                 <span>KPI {fmtRange(kpiMeta.period.dateStart, kpiMeta.period.dateEnd)}</span>
               ) : null}
             </div>
@@ -179,7 +380,39 @@ function MpspDrillModal({ drill, employee, kpiMeta, fgThreshold, csatThreshold, 
           </button>
         </div>
 
-        {isFg ? (
+        {isChat ? (
+          chatList.length ? (
+            <>
+              <div className="mpsp-drill-caption">
+                Проблемные чаты по показателю «{chatIndicatorTitle}» — {chatList.length}
+                {indicator?.detailLabel ? ` · ${indicator.detailLabel}` : ''}
+              </div>
+              <div className="mpsp-drill-list mpsp-drill-chat-list">
+                {chatList.map((chat, index) => (
+                  <ProblemChatWorkItem
+                    key={`${chat.chatId || 'chat'}-${chat.timingKey || ''}-${chat.day || ''}-${index}`}
+                    chat={chat}
+                    indicatorKey={chatIndicatorKey}
+                    indicatorTitle={chatIndicatorTitle}
+                    indicatorShort={chatIndicatorShort}
+                    targetLabel={indicator?.targetLabel || indicatorDef?.targetLabel || ''}
+                    employeeId={row?.id ?? drill.employeeId}
+                    employeeName={drill.employeeName}
+                    groupName={row?.groupName || employee?.groupName || null}
+                    indicatorValue={indicator?.valueText || ''}
+                    indicatorDetail={indicator?.detailLabel || ''}
+                    periodLabel={periodLabel || ''}
+                    onOpenWorks={onNavigate ? () => onNavigate('works', { indicator: chatIndicatorKey }) : null}
+                  />
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="mpsp-detail-empty">
+              Проблемные чаты по показателю «{chatIndicatorTitle}» за выбранный период не найдены.
+            </div>
+          )
+        ) : isFg ? (
           audits.length ? (
             <>
               <div className="mpsp-drill-caption">
@@ -821,6 +1054,22 @@ export default function OverviewPage({ dataset, onNavigate }) {
         : emp.name === mpspDrill.employeeName
     )) || null
     : null;
+  const mpspDrillRow = mpspDrill
+    ? mpspDetailRows.find((row) => (
+      mpspDrill.employeeId != null
+        ? String(row.id) === String(mpspDrill.employeeId)
+        : row.name === mpspDrill.employeeName
+    )) || null
+    : null;
+  const mpspDrillIndicator = mpspDrill && mpspDrillRow
+    ? (mpspDrillRow.indicators.find((ind) => ind.key === mpspDrill.kind) || null)
+    : null;
+  const mpspDrillDef = mpspDrill
+    ? (mpspDetail.indicatorDefs.find((def) => def.key === mpspDrill.kind) || null)
+    : null;
+  const mpspDetailPeriodLabel = mpspRangeStart
+    ? formatMpspPeriodLabel(mpspRangeStart, mpspRangeEnd)
+    : '';
   const totalDelta = deltaVs(prevPeriod?.totalEvents, summary.total);
   const pieData = CATEGORY_KEYS.map((key) => ({
     key,
@@ -1194,9 +1443,19 @@ export default function OverviewPage({ dataset, onNavigate }) {
                                 {rowIndicators.map((ind) => {
                                   const chipLabel = MPSP_CHIP_TITLES[ind.key] || ind.title;
                                   const selectedClass = mpspDetailIndicator === ind.key ? ' is-selected' : '';
+                                  const drillPhrase = ind.kind === 'fg'
+                                    ? 'проблемные аудиты FG'
+                                    : ind.kind === 'csat'
+                                      ? 'проблемные чаты CSAT'
+                                      : `проблемные чаты по показателю «${MPSP_FILTER_TITLES[ind.kind] || ind.title}»`;
+                                  const drillListPhrase = ind.kind === 'fg'
+                                    ? 'проблемных аудитов FG'
+                                    : ind.kind === 'csat'
+                                      ? 'проблемных чатов CSAT'
+                                      : `проблемных чатов по показателю «${MPSP_FILTER_TITLES[ind.kind] || ind.title}»`;
                                   const chipTitle = `${ind.title}: ${ind.valueText} · ${ind.detailLabel}`
                                     + (ind.clickable
-                                      ? ` · нажмите, чтобы открыть проблемные ${ind.kind === 'fg' ? 'аудиты FG' : 'чаты CSAT'}`
+                                      ? ` · нажмите, чтобы открыть ${drillPhrase}`
                                       : '');
                                   if (ind.clickable) {
                                     return (
@@ -1210,7 +1469,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
                                           employeeId: row.id,
                                           employeeName: row.name,
                                         })}
-                                        aria-label={`${row.name}: ${ind.title} ${ind.valueText}. Открыть список проблемных ${ind.kind === 'fg' ? 'аудитов FG' : 'чатов CSAT'}`}
+                                        aria-label={`${row.name}: ${ind.title} ${ind.valueText}. Открыть список ${drillListPhrase}`}
                                       >
                                         <span className="mpsp-detail-chip-title">{chipLabel}</span>
                                         <b>{ind.valueText}</b>
@@ -1527,6 +1786,11 @@ export default function OverviewPage({ dataset, onNavigate }) {
         kpiMeta={mpspKpiMeta}
         fgThreshold={mpspFgThreshold}
         csatThreshold={mpspCsatThreshold}
+        row={mpspDrillRow}
+        indicator={mpspDrillIndicator}
+        indicatorDef={mpspDrillDef}
+        periodLabel={mpspDetailPeriodLabel}
+        onNavigate={onNavigate}
         onClose={() => setMpspDrill(null)}
       />
     </div>

@@ -4,6 +4,7 @@ import {
   CalendarClock,
   CalendarOff,
   ChevronDown,
+  ClipboardList,
   Database,
   LayoutDashboard,
   ListChecks,
@@ -38,6 +39,7 @@ const NAV = [
     navId: 'negatives',
     children: [
       { id: 'negatives', label: 'Негативы', icon: ShieldAlert },
+      { id: 'works', label: 'Проработки', icon: ClipboardList },
     ],
   },
 ];

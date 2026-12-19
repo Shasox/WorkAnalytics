@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { registerTasksApi } from './scripts/tasks-api.mjs';
+import { registerWorksApi } from './scripts/works-api.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const STATE_FILE = path.join(ROOT, 'data', 'saby-sync-state.json');
@@ -773,6 +774,8 @@ function dataApiPlugin() {
       // Фоновый опрос виджетов чатов с интервалом CHATS_INTERVAL_MS (сейчас 1 минута)
       // API раздела «Телефония → Задачи»: анализ длительных чатов и негатива
       registerTasksApi(server);
+      // Задачи → Проработки: хранение в data/works/works.json, файлы в data/works/files/
+      registerWorksApi(server);
 
       scheduleChatsSync(server);
     },

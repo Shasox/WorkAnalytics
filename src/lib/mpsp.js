@@ -14,6 +14,10 @@
  * FG < 80 — 0%. CSAT: порог > 4,5.
  */
 
+// Чатовые показатели детализации, по которым открывается список проблемных
+// чатов и можно создать «Проработку» (Задачи → Проработки).
+const CHAT_DETAIL_KEYS = new Set(['solution', 'iteration', 'reaction', 'resumed', 'iterations', 'escalation']);
+
 const DEFAULT_FG_THRESHOLD = 90;
 const DEFAULT_FG_PARTIAL_MIN = 80;
 const DEFAULT_FG_PARTIAL_CREDIT = 0.5;
@@ -214,7 +218,7 @@ export function buildMpspDetailRows(dayScopes = []) {
   const byEmployee = new Map();
   let indicatorDefs = [];
 
-  for (const { scope } of scopes) {
+  for (const { day, scope } of scopes) {
     const indicators = scope.indicators || [];
     if (!indicatorDefs.length) {
       indicatorDefs = indicators.map((ind) => ({
@@ -265,12 +269,33 @@ export function buildMpspDetailRows(dayScopes = []) {
           earnedSum: 0,
           daysWithScores: 0,
           perIndicator: new Map(),
+          problemChats: {},
+          seenProblemChats: new Set(),
         };
         byEmployee.set(key, entry);
       }
       if (!entry.groupName && emp.groupName) entry.groupName = emp.groupName;
       if (fg != null) entry.fgValues.push(fg);
       if (csat != null) entry.csatValues.push(csat);
+
+      // Проблемные чаты сотрудника по чатовым показателям (накапливаем по
+      // дням периода; дубли одного чата/сегмента за день не повторяем).
+      const problemChats = emp.chat?.problemChats;
+      if (problemChats && typeof problemChats === 'object') {
+        for (const [chatKey, list] of Object.entries(problemChats)) {
+          if (!Array.isArray(list) || !list.length) continue;
+          for (const chat of list) {
+            const chatId = String(chat?.chatId || '');
+            if (!chatId) continue;
+            const chatDay = chat?.day || day || null;
+            const dedupe = `${chatKey}|${chatDay || ''}|${chatId}|${chat?.timingKey || ''}|${chat?.segment ?? ''}`;
+            if (entry.seenProblemChats.has(dedupe)) continue;
+            entry.seenProblemChats.add(dedupe);
+            if (!entry.problemChats[chatKey]) entry.problemChats[chatKey] = [];
+            entry.problemChats[chatKey].push({ ...chat, day: chatDay });
+          }
+        }
+      }
 
       // Чатовые показатели сотрудника за день: count/met по каждому ключу.
       for (const def of indicators) {
@@ -337,7 +362,8 @@ export function buildMpspDetailRows(dayScopes = []) {
       const csatProblem = csat != null && csat <= csatThreshold;
 
       const indicators = indicatorDefs.map((def) => {
-        const kind = def.key === 'fg' || def.key === 'csat' ? def.key : null;
+        const isChatKey = CHAT_DETAIL_KEYS.has(def.key);
+        const kind = def.key === 'fg' || def.key === 'csat' || isChatKey ? def.key : null;
         const cell = entry.perIndicator.get(def.key);
         if (!cell || !cell.achievements.length) return emptyIndicatorCell(def, kind);
 
@@ -389,6 +415,7 @@ export function buildMpspDetailRows(dayScopes = []) {
         const countAvg = average(cell.counts) ?? 0;
         const metAvg = average(cell.mets) ?? 0;
         const actualAvg = average(cell.actuals) ?? 0;
+        const problem = achievementAvg < 0.999;
         const tone = achievementAvg >= 0.999 ? 'good' : achievementAvg > 0 ? 'warn' : 'bad';
         const detailLabel = def.scoring === 'target_ratio'
           ? `${Math.round(metAvg)} из ${Math.round(countAvg)} поступивших уникальных чатов`
@@ -404,9 +431,9 @@ export function buildMpspDetailRows(dayScopes = []) {
           actualPct: round2(actualAvg),
           achievementPct,
           tone,
-          problem: achievementAvg < 0.999,
-          clickable: false,
-          kind: null,
+          problem,
+          clickable: isChatKey && problem,
+          kind: isChatKey ? def.key : null,
         };
       });
 
@@ -428,6 +455,7 @@ export function buildMpspDetailRows(dayScopes = []) {
         hasScores: entry.fgValues.length > 0 || entry.csatValues.length > 0,
         daysWithScores: entry.daysWithScores,
         indicators,
+        problemChats: entry.problemChats,
       };
     })
     // Сначала сотрудники, у которых проблемных показателей МПСП больше;

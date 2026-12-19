@@ -41,11 +41,12 @@ import {
 
 export const MPSP_HISTORY_DIR = path.join(HISTORY_DIR, 'mpsp');
 export const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
-// Версия схемы снимка: 5 — в расчёт входят только сотрудники с данными о
-// времени решения/итерации/реакции, «1л ЭДО» — агрегат пяти групп 1л ЭДО,
-// ссылки на чаты с оценками CSAT. Снимки предыдущих версий игнорируются и
-// пересоздаются при следующей сборке.
-export const MPSP_SCHEMA_VERSION = 5;
+// Версия схемы снимка: 6 — для каждого активного сотрудника сохраняются
+// проблемные чаты по чатовым показателям (solution/iteration/reaction/
+// iterations/resumed/escalation) для детализации и создания проработок.
+// Снимки предыдущих версий игнорируются и пересоздаются при следующей сборке.
+export const MPSP_SCHEMA_VERSION = 6;
+export const PROBLEM_CHAT_KEYS = ['solution', 'iteration', 'reaction', 'iterations', 'resumed', 'escalation'];
 
 /** Пять групп 1-й линии ЭДО, участвующих в расчёте «1л ЭДО». */
 export const MPSP_EDO_1L_GROUPS = [...KPI_EDO_1L_GROUP_NAMES];
@@ -409,7 +410,7 @@ function buildEscalationAttribution(primaryTimings, ctx, operatorLookup = null) 
     ]) ?? parseMs(timingDayOf(t)) ?? 0;
     const prev = best.get(id);
     if (!prev || ms >= prev.ms) {
-      best.set(id, { ms, group: group || null, employeeId: employeeId || null });
+      best.set(id, { ms, group: group || null, employeeId: employeeId || null, timing: t });
     }
   }
   return best;
@@ -563,6 +564,71 @@ function buildFgIndicator(def, stats) {
   };
 }
 
+/** Компактное описание проблемного чата для детализации и проработок. */
+function compactProblemChat(timing, day, extra = {}) {
+  if (!timing) return null;
+  const uuid = timing.uuid ? String(timing.uuid) : null;
+  return {
+    chatId: String(timing.id || ''),
+    timingKey: timing.key ? String(timing.key) : null,
+    segment: numericOrNull(timing.segment) ?? 1,
+    uuid,
+    url: uuid ? `https://online.saby.ru/consultations/${uuid}` : null,
+    day: day || timingDayOf(timing) || null,
+    client: timing.client || null,
+    channel: timing.channel || null,
+    createdAt: timing.createdAt || null,
+    solutionSec: numericOrNull(timing.solutionSec),
+    iterationSec: numericOrNull(timing.iterationSec),
+    reactionSec: numericOrNull(timing.reactionSec),
+    iterationsCount: numericOrNull(timing.iterationsCount),
+    resumed: Boolean(timing.resumed),
+    status: timing.status || null,
+    ...extra,
+  };
+}
+
+/**
+ * Проблемные чаты сотрудника за день по чатовым показателям МПСП:
+ *   solution / iteration / reaction — сессии, где значение превышает цель;
+ *   iterations — сессии с числом итераций больше 3;
+ *   resumed — возобновлённые чаты сотрудника;
+ *   escalation — чаты, эскалированные на 2л (по атрибуции последней записи
+ *     1-й линии сотрудника).
+ * Один чат в списке показателя показывается один раз (по ID чата).
+ */
+function buildEmployeeProblemChats(empTimings, {
+  day, escalatedAll = [], attribution = null, employeeId = null,
+}) {
+  const defByKey = new Map(MPSP_INDICATOR_DEFS.map((def) => [def.key, def]));
+  const lists = Object.fromEntries(PROBLEM_CHAT_KEYS.map((key) => [key, []]));
+  const seen = Object.fromEntries(PROBLEM_CHAT_KEYS.map((key) => [key, new Set()]));
+  const add = (key, timing, extra = {}) => {
+    const chatId = String(timing?.id || '');
+    if (!chatId || seen[key].has(chatId)) return;
+    seen[key].add(chatId);
+    lists[key].push(compactProblemChat(timing, day, extra));
+  };
+  for (const timing of empTimings || []) {
+    for (const key of ['solution', 'iteration', 'reaction', 'iterations']) {
+      const def = defByKey.get(key);
+      if (!def) continue;
+      const value = numericOrNull(timing?.[def.field]);
+      if (value == null || value < 0) continue;
+      if (value > def.target) add(key, timing);
+    }
+    if (timing?.resumed) add('resumed', timing);
+  }
+  if (attribution && escalatedAll) {
+    for (const id of escalatedAll) {
+      const info = attribution.get(id);
+      if (!info || info.employeeId !== employeeId) continue;
+      add('escalation', info.timing || null);
+    }
+  }
+  return lists;
+}
+
 /**
  * Собирает массив показателей МПСП и итоговый процент по дню.
  * group = null — вся 1-я линия («1л ЭДО»: только пять групп 1-й линии ЭДО и
@@ -638,6 +704,9 @@ export function computeMpspIndicators({
       count: empArrived.size,
       met: [...escalatedAll].filter((id) => attribution.get(id)?.employeeId === eid).length,
     };
+    const problemChats = buildEmployeeProblemChats(empTimings, {
+      day, escalatedAll, attribution, employeeId: eid,
+    });
     return {
       id: emp.id,
       name: emp.name,
@@ -647,6 +716,7 @@ export function computeMpspIndicators({
       chat: {
         dayTimings: empTimings.length,
         metrics,
+        problemChats,
       },
     };
   });
