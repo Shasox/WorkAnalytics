@@ -1256,7 +1256,7 @@ export function buildDataset() {
       chatsFiles: chats.sourceFiles,
       historySnapshots: violations.periods.reduce((sum, p) => sum + (p.history?.length || 0), 0),
     },
-    warnings: [...warnings, ...violations.warnings, ...chats.warnings],
+    warnings: [...new Set([...warnings, ...(violations.warnings || []), ...(chats.warnings || [])])],
     mpsp,
     saby: sabyState ? {
       lastSyncAt: sabyState.finishedAt || null,
