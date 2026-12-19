@@ -8,11 +8,14 @@ import {
   GraduationCap,
   Info,
   Search,
+  Target,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
-import { fmtDateTime, fmtNum, initials } from '../lib/format';
+import {
+  fmtDateTime, fmtDayLabel, fmtNum, fmtRange, initials,
+} from '../lib/format';
 import {
   Badge,
   Card,
@@ -62,6 +65,41 @@ function fmtNum1(n) {
   return Number.isInteger(v) ? fmtNum(v) : v.toFixed(1).replace('.', ',');
 }
 
+const kpiNumFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+
+/** Числовое значение KPI для карточки сотрудника (пусто → «—»). */
+function fmtKpiValue(value) {
+  if (value == null || value === '') return '—';
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '—';
+  return kpiNumFormat.format(n);
+}
+
+/** Значение дополнительного KPI-показателя с единицей измерения. */
+function fmtKpiIndicator(indicator) {
+  if (!indicator) return '—';
+  const value = fmtKpiValue(indicator.value);
+  if (value === '—') return value;
+  if (!indicator.unit) return value;
+  return indicator.unit === '%' ? `${value}%` : `${value} ${indicator.unit}`;
+}
+
+function kpiToneClass(met) {
+  if (met == null) return 'is-empty';
+  return met ? 'is-good' : 'is-bad';
+}
+
+/** Сотрудник KPI-схемы в зафиксированном снимке МПСП (по ID, затем по ФИО). */
+function findKpiEmployee(kpiSnap, employee) {
+  const list = kpiSnap?.kpi?.employees || [];
+  if (!employee || !list.length) return null;
+  const id = employee.id != null ? String(employee.id) : '';
+  const name = normName(employee.name);
+  return list.find((e) => id && e?.id != null && String(e.id) === id)
+    || list.find((e) => normName(e?.name) === name)
+    || null;
+}
+
 function resolveGroupManager(group, bundle) {
   const rawManager = String(group.manager || '').trim();
   const isFallback = !rawManager;
@@ -99,7 +137,7 @@ function resolveGroupManager(group, bundle) {
   };
 }
 
-function EmployeeCardModal({ dataset, bundle, employee, group, onClose }) {
+function EmployeeCardModal({ dataset, bundle, employee, group, kpiSnap, onClose }) {
   useEffect(() => {
     const onKey = (event) => {
       if (event.key === 'Escape') onClose();
@@ -134,6 +172,21 @@ function EmployeeCardModal({ dataset, bundle, employee, group, onClose }) {
     }))
     .reverse();
   const isAbsentNow = currentAbsences.length > 0;
+
+  // KPI сотрудника из зафиксированного снимка МПСП выбранного закрытого дня.
+  const kpiEmployee = findKpiEmployee(kpiSnap, employee);
+  const kpiInfo = kpiSnap?.kpi || null;
+  const kpiIndicators = Array.isArray(kpiEmployee?.indicators) ? kpiEmployee.indicators : [];
+  const kpiFgThreshold = Number(kpiInfo?.stats?.fg?.threshold ?? 90);
+  const kpiCsatThreshold = Number(kpiInfo?.stats?.csat?.threshold ?? 4.5);
+  const kpiFgValue = kpiEmployee?.fg;
+  const kpiCsatValue = kpiEmployee?.csat;
+  const kpiFgMet = kpiFgValue != null && Number.isFinite(Number(kpiFgValue))
+    ? Number(kpiFgValue) > kpiFgThreshold
+    : null;
+  const kpiCsatMet = kpiCsatValue != null && Number.isFinite(Number(kpiCsatValue))
+    ? Number(kpiCsatValue) > kpiCsatThreshold
+    : null;
 
   return (
     <div
@@ -305,6 +358,76 @@ function EmployeeCardModal({ dataset, bundle, employee, group, onClose }) {
           </section>
         </div>
 
+        {kpiEmployee ? (
+          <section className="emp-modal-kpi" aria-label="KPI сотрудника на закрытый день МПСП">
+            <div className="emp-modal-kpi-head">
+              <div className="emp-modal-card-head">
+                <Target size={15} />
+                <h3>KPI на закрытый день МПСП</h3>
+              </div>
+              <div className="emp-modal-kpi-meta">
+                <span>{fmtDayLabel(kpiSnap.day)}</span>
+                <span>зафиксировано {fmtDateTime(kpiSnap.fixedAt)}</span>
+                {kpiInfo?.schemeId ? <span>KPI-схема {kpiInfo.schemeId}</span> : null}
+                {kpiInfo?.period ? (
+                  <span>{fmtRange(kpiInfo.period.dateStart, kpiInfo.period.dateEnd)}</span>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="emp-kpi-highlights">
+              <div className={`emp-kpi-highlight ${kpiToneClass(kpiFgMet)}`}>
+                <div className="emp-kpi-highlight-top">
+                  <span className="emp-kpi-highlight-label">FG · оценка качества</span>
+                  <span className={`emp-kpi-status ${kpiToneClass(kpiFgMet)}`}>
+                    {kpiFgMet == null ? 'нет оценки' : kpiFgMet ? 'цель достигнута' : 'ниже цели'}
+                  </span>
+                </div>
+                <div className="emp-kpi-highlight-value">{fmtKpiValue(kpiFgValue)}</div>
+                <div className="emp-kpi-highlight-target">
+                  Цель: FG &gt; {fmtKpiValue(kpiFgThreshold)}
+                </div>
+              </div>
+
+              <div className={`emp-kpi-highlight ${kpiToneClass(kpiCsatMet)}`}>
+                <div className="emp-kpi-highlight-top">
+                  <span className="emp-kpi-highlight-label">CSAT · оценка клиента</span>
+                  <span className={`emp-kpi-status ${kpiToneClass(kpiCsatMet)}`}>
+                    {kpiCsatMet == null ? 'нет оценки' : kpiCsatMet ? 'цель достигнута' : 'ниже цели'}
+                  </span>
+                </div>
+                <div className="emp-kpi-highlight-value">{fmtKpiValue(kpiCsatValue)}</div>
+                <div className="emp-kpi-highlight-target">
+                  Цель: CSAT &gt; {fmtKpiValue(kpiCsatThreshold)}
+                </div>
+              </div>
+            </div>
+
+            {kpiIndicators.length ? (
+              <div className="emp-kpi-indicators-wrap">
+                <div className="emp-kpi-subtitle">Другие показатели KPI сотрудника</div>
+                <div className="emp-kpi-indicators">
+                  {kpiIndicators.map((ind) => (
+                    <div className="emp-kpi-indicator" key={ind.key || ind.label}>
+                      <span>{ind.label}</span>
+                      <b>{fmtKpiIndicator(ind)}</b>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="emp-modal-muted emp-kpi-empty-extra">
+                Дополнительные показатели KPI в этом снимке не сохранены — доступны только FG и CSAT.
+              </div>
+            )}
+
+            <div className="emp-kpi-footnote">
+              Значения зафиксированы вместе с МПСП за {fmtDayLabel(kpiSnap.day)} и не меняются
+              при последующих обновлениях данных.
+            </div>
+          </section>
+        ) : null}
+
         <section className="emp-modal-history">
           <div className="emp-modal-history-head">
             <div className="emp-modal-card-head">
@@ -381,6 +504,20 @@ export default function EmployeesPage({ dataset }) {
   const [branch, setBranch] = useState('all');
   const [groupFilter, setGroupFilter] = useState('all');
   const [selectedEmployee, setSelectedEmployee] = useState(null);
+
+  // KPI-показатели сотрудников из зафиксированных снимков МПСП. По умолчанию —
+  // последний закрытый день; при наличии нескольких снимков день можно выбрать.
+  const kpiDayOptions = useMemo(
+    () => Object.keys(dataset.mpsp?.days || {}).sort().reverse(),
+    [dataset.mpsp],
+  );
+  const [kpiDay, setKpiDay] = useState(null);
+  const activeKpiDay = kpiDay && dataset.mpsp?.days?.[kpiDay]
+    ? kpiDay
+    : (dataset.mpsp?.latestDay || kpiDayOptions[0] || null);
+  const kpiSnap = activeKpiDay ? dataset.mpsp?.days?.[activeKpiDay] || null : null;
+  const kpiFgThreshold = Number(kpiSnap?.kpi?.stats?.fg?.threshold ?? 90);
+  const kpiCsatThreshold = Number(kpiSnap?.kpi?.stats?.csat?.threshold ?? 4.5);
 
   const branches = useMemo(
     () => [...new Set(groups.map((g) => g.branch).filter(Boolean))],
@@ -514,6 +651,21 @@ export default function EmployeesPage({ dataset }) {
                 ))}
               </select>
             </label>
+            {kpiDayOptions.length > 1 ? (
+              <label className="select-wrap">
+                <span className="select-label">KPI на закрытый день</span>
+                <select
+                  className="select employees-kpi-select"
+                  value={activeKpiDay || ''}
+                  onChange={(e) => setKpiDay(e.target.value)}
+                  aria-label="Закрытый день МПСП для KPI сотрудников"
+                >
+                  {kpiDayOptions.map((day) => (
+                    <option key={day} value={day}>{fmtDayLabel(day)}</option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             <div className="search-box employees-search">
               <Search size={15} />
               <input
@@ -568,7 +720,13 @@ export default function EmployeesPage({ dataset }) {
         {registry.historyCount > 1 ? (
           <span className="muted">снимков реестра в истории: {fmtNum(registry.historyCount)}</span>
         ) : null}
-        <span className="org-summary-hint">Нажмите на карточку сотрудника — откроются график, отсутствия и чатовая нагрузка</span>
+        {kpiSnap ? (
+          <span className="org-kpi-context">
+            KPI на закрытый день <b>{fmtDayLabel(kpiSnap.day)}</b> · зафиксировано{' '}
+            <b>{fmtDateTime(kpiSnap.fixedAt)}</b>
+          </span>
+        ) : null}
+        <span className="org-summary-hint">Нажмите на карточку сотрудника — откроются график, отсутствия, чатовая нагрузка и KPI</span>
       </div>
 
       {visibleGroups.length === 0 ? (
@@ -614,6 +772,13 @@ export default function EmployeesPage({ dataset }) {
                     || emp.isChief
                     || normName(emp.name) === normName(group.managerResolved || group.manager),
                   );
+                  const kpiEmployee = kpiSnap ? findKpiEmployee(kpiSnap, emp) : null;
+                  const kpiFgMet = kpiEmployee?.fg != null && Number.isFinite(Number(kpiEmployee.fg))
+                    ? Number(kpiEmployee.fg) > kpiFgThreshold
+                    : null;
+                  const kpiCsatMet = kpiEmployee?.csat != null && Number.isFinite(Number(kpiEmployee.csat))
+                    ? Number(kpiEmployee.csat) > kpiCsatThreshold
+                    : null;
                   return (
                     <button
                       type="button"
@@ -636,6 +801,22 @@ export default function EmployeesPage({ dataset }) {
                           {emp.position || 'Должность не указана'}
                         </span>
                         <span className="org-person-dept">{emp.dept || group.name}</span>
+                        {kpiEmployee ? (
+                          <span
+                            className="org-person-kpi"
+                            title={`KPI на закрытый день МПСП ${fmtDayLabel(kpiSnap.day)} (зафиксировано ${fmtDateTime(kpiSnap.fixedAt)}): FG ${fmtKpiValue(kpiEmployee.fg)} · CSAT ${fmtKpiValue(kpiEmployee.csat)}`}
+                          >
+                            <span className={`org-kpi-chip ${kpiToneClass(kpiFgMet)}`}>
+                              <span className="org-kpi-chip-label">FG</span>
+                              <b>{fmtKpiValue(kpiEmployee.fg)}</b>
+                            </span>
+                            <span className={`org-kpi-chip ${kpiToneClass(kpiCsatMet)}`}>
+                              <span className="org-kpi-chip-label">CSAT</span>
+                              <b>{fmtKpiValue(kpiEmployee.csat)}</b>
+                            </span>
+                            <span className="org-kpi-date">{dayShort(kpiSnap.day)}</span>
+                          </span>
+                        ) : null}
                       </span>
                     </button>
                   );
@@ -652,6 +833,7 @@ export default function EmployeesPage({ dataset }) {
           bundle={bundle}
           employee={selectedEmployee.employee}
           group={selectedEmployee.group}
+          kpiSnap={kpiSnap}
           onClose={() => setSelectedEmployee(null)}
         />
       ) : null}

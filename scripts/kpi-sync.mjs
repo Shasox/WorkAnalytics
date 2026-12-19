@@ -34,6 +34,28 @@ export const KPI_CSAT_PROP = '8751';
 export const KPI_FG_THRESHOLD = 90;
 export const KPI_CSAT_THRESHOLD = 4.5;
 
+/**
+ * Колонки KPI-схемы 4893 (по data-property в шапке таблицы Saby).
+ * FG и CSAT — ключевые показатели МПСП; остальные сохраняются в снимке
+ * как дополнительные KPI-показатели сотрудника и показываются в его карточке.
+ */
+export const KPI_COLUMNS = [
+  { prop: '14692', key: 'norm', label: 'Выполнение нормы 1 линии', unit: '%' },
+  { prop: '4797', key: 'bonusOver', label: 'Премия за перевыполнение', unit: '₽' },
+  { prop: '2666', key: 'lineTime', label: 'Время работы в линии', unit: '%' },
+  { prop: '5580', key: 'longCalls', label: 'Длительные звонки на 1 линии', unit: '%' },
+  { prop: '17316', key: 'chats20', label: 'Чаты не дольше 20 минут с момента взятия', unit: '%' },
+  { prop: '16374', key: 'overdueChats', label: 'Просроченные чаты по 1 линии', unit: '%' },
+  { prop: '4798', key: 'aboveNorm', label: 'Закрытых обращений сверх нормы 1 линии', unit: 'шт.' },
+  { prop: '16344', key: 'transferred2l', label: 'Передано обращений на 2 линию', unit: '%' },
+  { prop: '7658', key: 'fg', label: 'Результат аудита (FG)', unit: '' },
+  { prop: '8751', key: 'csat', label: 'Оценка клиента по 1 линии (CSAT)', unit: '' },
+  { prop: '14910', key: 'missedCalls', label: 'Количество пропущенных звонков', unit: '' },
+  { prop: '2006', key: 'bonusOrders', label: 'Бонус за работу по нарядам', unit: '₽' },
+  { prop: '16513', key: 'normShare', label: 'Доля сотрудников с выполненной нормой 1 линии', unit: '%' },
+];
+const KPI_COLUMN_BY_PROP = new Map(KPI_COLUMNS.map((c) => [c.prop, c]));
+
 export const KPI_DIR = path.join(DATA_DIR, 'kpi');
 export const KPI_LATEST_FILE = path.join(KPI_DIR, 'latest.json');
 export const KPI_HISTORY_DIR = path.join(HISTORY_DIR, 'kpi');
@@ -87,9 +109,13 @@ function decodeEntities(value) {
 function parseCellNumber(cellHtml) {
   const text = stripHtml(cellHtml).replace(/\u00a0/g, ' ').trim();
   if (!text) return null;
-  const m = /-?\d[\d\s]*(?:[.,]\d+)?/.exec(text);
+  // «3 480 .00» / «25.12 %» → «3480.00» / «25.12%»
+  const compact = text
+    .replace(/(\d)\s+(?=[.,]\d)/g, '$1')
+    .replace(/\s+/g, '');
+  const m = /-?\d+(?:[.,]\d+)?/.exec(compact);
   if (!m) return null;
-  const n = Number(m[0].replace(/\s+/g, '').replace(',', '.'));
+  const n = Number(m[0].replace(',', '.'));
   return Number.isFinite(n) ? n : null;
 }
 
@@ -134,12 +160,24 @@ export function parseKpiEmployeesHtml(html) {
   // Порядок колонок в шапке таблицы (data-property у кнопок сортировки).
   const headerStart = Math.max(0, text.lastIndexOf('data-qa="header"', itemsIdx));
   const headerArea = text.slice(headerStart, itemsIdx);
-  const columns = [];
+  const rawColumns = [];
   for (const m of headerArea.matchAll(/data-property="(\d+)"/g)) {
-    if (!columns.includes(m[1])) columns.push(m[1]);
+    if (!rawColumns.some((c) => c.prop === m[1])) rawColumns.push({ prop: m[1], index: m.index });
   }
-  const fgIndex = columns.indexOf(KPI_FG_PROP);
-  const csatIndex = columns.indexOf(KPI_CSAT_PROP);
+  const columnDefs = rawColumns.map((col, i) => {
+    const known = KPI_COLUMN_BY_PROP.get(col.prop);
+    if (known) return known;
+    const seg = headerArea.slice(col.index, i + 1 < rawColumns.length ? rawColumns[i + 1].index : headerArea.length);
+    const title = decodeEntities(/\btitle="([^"]*)"/.exec(seg)?.[1] || '');
+    return {
+      prop: col.prop,
+      key: `kpi${col.prop}`,
+      label: title.split(' / ')[0].trim() || `Показатель ${col.prop}`,
+      unit: '',
+    };
+  });
+  const fgIndex = columnDefs.findIndex((c) => c.prop === KPI_FG_PROP);
+  const csatIndex = columnDefs.findIndex((c) => c.prop === KPI_CSAT_PROP);
   if (fgIndex < 0 || csatIndex < 0) {
     throw new Error('В KPI-таблице не найдены колонки FG (7658) и/или CSAT (8751)');
   }
@@ -163,8 +201,15 @@ export function parseKpiEmployeesHtml(html) {
     const nameCell = cellHtml[1] || '';
     const hasPerson = /data-qa="person-Information__fio"/i.test(nameCell);
     const isEmployee = key.includes(',') && hasPerson;
-    const fg = parseCellNumber(cellHtml[fgIndex + 2] || '');
-    const csat = parseCellNumber(cellHtml[csatIndex + 2] || '');
+
+    // Значения всех колонок строки: ключ показателя → число (пустые пропускаем).
+    const rowValues = new Map();
+    for (let ci = 0; ci < columnDefs.length; ci += 1) {
+      const val = parseCellNumber(cellHtml[ci + 2] || '');
+      if (val != null) rowValues.set(columnDefs[ci].key, val);
+    }
+    const fg = rowValues.has('fg') ? rowValues.get('fg') : null;
+    const csat = rowValues.has('csat') ? rowValues.get('csat') : null;
 
     if (!isEmployee) {
       const groupNameMatch = /kpi-statistics-departmentName[^>]*>([\s\S]*?)<\/div>/i.exec(nameCell);
@@ -183,12 +228,14 @@ export function parseKpiEmployeesHtml(html) {
     const personId = key.split(',')[0];
     let entry = byPerson.get(personId);
     if (!entry) {
-      entry = { id: personId, name, fgValues: [], csatValues: [], memberships: [] };
+      entry = { id: personId, name, valueMap: new Map(), memberships: [] };
       byPerson.set(personId, entry);
     }
     if (!entry.name && name) entry.name = name;
-    if (fg != null) entry.fgValues.push(fg);
-    if (csat != null) entry.csatValues.push(csat);
+    for (const [valueKey, value] of rowValues.entries()) {
+      if (!entry.valueMap.has(valueKey)) entry.valueMap.set(valueKey, []);
+      entry.valueMap.get(valueKey).push(value);
+    }
     entry.memberships.push({
       key,
       parent,
@@ -204,13 +251,28 @@ export function parseKpiEmployeesHtml(html) {
   const avg = (list) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : null);
   const employees = [...byPerson.values()]
     .map((p) => {
-      const fg = avg(p.fgValues);
-      const csat = avg(p.csatValues);
+      const fg = avg(p.valueMap.get('fg') || []);
+      const csat = avg(p.valueMap.get('csat') || []);
+      // Дополнительные KPI-показатели строки (всё, кроме FG и CSAT, которые
+      // вынесены в ключевые поля и участвуют в расчёте МПСП).
+      const indicators = [];
+      for (const def of columnDefs) {
+        if (def.key === 'fg' || def.key === 'csat') continue;
+        const values = p.valueMap.get(def.key) || [];
+        if (!values.length) continue;
+        indicators.push({
+          key: def.key,
+          label: def.label,
+          value: round2(avg(values)),
+          unit: def.unit || '',
+        });
+      }
       return {
         id: p.id,
         name: p.name,
         fg: fg != null ? round2(fg) : null,
         csat: csat != null ? round2(csat) : null,
+        indicators,
         memberships: p.memberships,
       };
     })
@@ -223,7 +285,7 @@ export function parseKpiEmployeesHtml(html) {
       groupRows: groupRows.length,
       employeeRows,
       uniqueEmployees: employees.length,
-      columns: columns.length,
+      columns: columnDefs.length,
     },
   };
 }

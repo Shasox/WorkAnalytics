@@ -333,6 +333,14 @@ function kpiMetaFromSnapshot(kpiSnapshot) {
       name: e.name,
       fg: e.fg ?? null,
       csat: e.csat ?? null,
+      ...(Array.isArray(e.indicators) ? {
+        indicators: e.indicators.map((ind) => ({
+          key: ind.key,
+          label: ind.label,
+          value: ind.value,
+          unit: ind.unit || '',
+        })),
+      } : {}),
     })),
   };
 }
