@@ -22,6 +22,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { Badge, Card, EmptyState, PageHeader, ProgressBar } from '../components/ui';
+import ChatOpenLink from '../components/ChatOpenLink';
 import NegativityReport, { RegulationReference } from '../components/NegativityReport';
 import { fmtDateTime, fmtDayLabel, fmtDuration, fmtNum } from '../lib/format';
 
@@ -245,9 +246,9 @@ function ChatMeta({ item }) {
       <div className="tasks-chat-meta-item is-wide">
         <span>Ссылка на консультацию</span>
         {item.sourceUrl ? (
-          <a className="tasks-source-link" href={item.sourceUrl} target="_blank" rel="noreferrer">
+          <ChatOpenLink className="tasks-source-link" href={item.sourceUrl} target="_blank" rel="noreferrer">
             {item.sourceUrl} <ExternalLink size={12} />
-          </a>
+          </ChatOpenLink>
         ) : <b>—</b>}
       </div>
     </div>

@@ -98,3 +98,165 @@ export async function uploadWorkFile(file, { maxBytes = 15 * 1024 * 1024 } = {})
   }
   return json.file;
 }
+
+/**
+ * Сохранение проработки: если по чату/аудиту/CSAT она уже есть — обновляем
+ * существующую запись (PUT), а не создаём дубликат (POST).
+ */
+export async function saveWorkDraft({ existingWork = null, payload = {}, draft }) {
+  const existingId = existingWork?.id ? String(existingWork.id) : '';
+  const body = existingId
+    ? {
+        reason: draft.reason,
+        measure: draft.measure,
+        links: draft.links,
+        attachments: draft.attachments,
+      }
+    : {
+        ...payload,
+        reason: draft.reason,
+        measure: draft.measure,
+        links: draft.links,
+        attachments: draft.attachments,
+      };
+  const res = await fetch(existingId ? `/api/works/${encodeURIComponent(existingId)}` : '/api/works', {
+    method: existingId ? 'PUT' : 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  let json = null;
+  try { json = await res.json(); } catch { /* ignore */ }
+  if (!res.ok || !json?.ok || !json?.work) {
+    throw new Error(json?.error || `Не удалось сохранить проработку (HTTP ${res.status})`);
+  }
+  return json.work;
+}
+
+const WORK_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+function workUuid(value) {
+  const m = WORK_UUID_RE.exec(String(value || ''));
+  return m ? m[0].toLowerCase() : '';
+}
+
+function workUrlKey(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    return `${url.origin.toLowerCase()}${url.pathname.replace(/\/+$/, '')}`.toLowerCase();
+  } catch {
+    return raw.replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase();
+  }
+}
+
+function workTargetUrls(work) {
+  const urls = new Set();
+  const add = (value) => {
+    const key = workUrlKey(value);
+    if (key) urls.add(key);
+  };
+  add(work?.chat?.chatUrl);
+  for (const link of Array.isArray(work?.contextLinks) ? work.contextLinks : []) add(link?.url);
+  return urls;
+}
+
+function workChatIdentity(work) {
+  const chat = work?.chat || {};
+  return {
+    uuids: [workUuid(chat.chatUuid), workUuid(chat.chatUrl)].filter(Boolean),
+    urls: [workUrlKey(chat.chatUrl)].filter(Boolean),
+    chatId: chat.chatId != null ? String(chat.chatId) : '',
+  };
+}
+
+/** Есть ли уже проработка по этому чату (в любом показателе). */
+export function findExistingWorkForChat(works, chat) {
+  if (!Array.isArray(works) || !chat) return null;
+  const targetUuids = [
+    workUuid(chat.uuid),
+    workUuid(chat.chatUuid),
+    workUuid(chat.url),
+    workUuid(chat.chatUrl),
+  ].filter(Boolean);
+  const targetUrls = [workUrlKey(chat.url), workUrlKey(chat.chatUrl)].filter(Boolean);
+  const targetChatId = chat.chatId != null ? String(chat.chatId) : '';
+  return works.find((work) => {
+    const identity = workChatIdentity(work);
+    if (targetUuids.length && identity.uuids.some((uuid) => targetUuids.includes(uuid))) return true;
+    if (targetChatId && identity.chatId && targetChatId === identity.chatId) return true;
+    if (targetUrls.length) {
+      const urls = new Set([...identity.urls, ...workTargetUrls(work)]);
+      if (targetUrls.some((url) => urls.has(url))) return true;
+    }
+    // UUID чата может быть только в contextLinks (например, оценка CSAT/аудит).
+    if (targetUuids.length) {
+      const linkedUuids = [...workTargetUrls(work)].map(workUuid).filter(Boolean);
+      if (linkedUuids.some((uuid) => targetUuids.includes(uuid))) return true;
+    }
+    return false;
+  }) || null;
+}
+
+/** Есть ли уже проработка по этому аудиту FG. */
+export function findExistingWorkForAudit(works, audit, meta = {}) {
+  if (!Array.isArray(works) || !audit) return null;
+  const targetUrls = new Set([
+    workUrlKey(audit.auditUrl),
+    workUrlKey(audit.chatUrl),
+    workUrlKey(audit.recordingUrl),
+    workUrlKey(audit.requestUrl),
+  ].filter(Boolean));
+  const sameEmployee = (work) => (
+    meta.employeeId == null
+    || String(work?.employeeId ?? '') === String(meta.employeeId)
+  );
+  const samePeriod = (work) => (
+    !meta.periodLabel || !work?.periodLabel || work.periodLabel === meta.periodLabel
+  );
+  return works.find((work) => {
+    if (targetUrls.size) {
+      const urls = workTargetUrls(work);
+      if ([...targetUrls].some((url) => urls.has(url))) return true;
+    }
+    if (work?.indicatorKey !== 'fg' || !sameEmployee(work) || !samePeriod(work)) return false;
+    if (audit.docNumber && String(work.metricText || '').includes(`№ ${audit.docNumber}`)) return true;
+    return false;
+  }) || null;
+}
+
+/** Есть ли уже проработка по этой низкой оценке CSAT (включая чат оценки). */
+export function findExistingWorkForCsatRating(works, item, meta = {}) {
+  if (!Array.isArray(works) || !item) return null;
+  const chats = Array.isArray(item.chats) ? item.chats : [];
+  const targetUrls = new Set(chats.map((chat) => workUrlKey(chat?.url)).filter(Boolean));
+  const sameEmployee = (work) => (
+    meta.employeeId == null
+    || String(work?.employeeId ?? '') === String(meta.employeeId)
+  );
+  const samePeriod = (work) => (
+    !meta.periodLabel || !work?.periodLabel || work.periodLabel === meta.periodLabel
+  );
+  return works.find((work) => {
+    if (targetUrls.size) {
+      const urls = workTargetUrls(work);
+      if ([...targetUrls].some((url) => urls.has(url))) return true;
+    }
+    if (work?.indicatorKey !== 'csat' || !sameEmployee(work) || !samePeriod(work)) return false;
+    const metric = String(work.metricText || '');
+    if (!metric.includes(`Оценка клиента «${item.rating}»`)) return false;
+    if (item.date && work.chat?.day && work.chat.day !== item.date) return false;
+    return true;
+  }) || null;
+}
+
+/** Есть ли уже проработка по подтверждённому негативу CSAT. */
+export function findExistingWorkForCsatNegative(works, meta = {}) {
+  if (!Array.isArray(works)) return null;
+  return works.find((work) => {
+    if (work?.indicatorKey !== 'csat') return false;
+    if (meta.employeeId != null && String(work?.employeeId ?? '') !== String(meta.employeeId)) return false;
+    if (meta.periodLabel && work?.periodLabel && work.periodLabel !== meta.periodLabel) return false;
+    return String(work.metricText || '').includes('Подтверждённый негатив');
+  }) || null;
+}

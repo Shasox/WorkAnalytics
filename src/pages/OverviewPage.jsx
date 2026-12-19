@@ -34,6 +34,15 @@ import {
 } from '../lib/format';
 import { usePersistentState } from '../lib/persistentState';
 import { averageMpspScopes, buildMpspDetailRows } from '../lib/mpsp';
+import { isSameChatTarget, useLastOpenedChat } from '../lib/chatOpenTracker';
+import {
+  findExistingWorkForAudit,
+  findExistingWorkForChat,
+  findExistingWorkForCsatNegative,
+  findExistingWorkForCsatRating,
+  saveWorkDraft,
+  workIndicatorShort,
+} from '../lib/works';
 import {
   OVERVIEW_DIRECTIONS,
   buildDeptStatsForEvents,
@@ -45,6 +54,8 @@ import {
   normalizeLineId,
 } from '../lib/overviewScope';
 import WorkEditor from '../components/WorkEditor';
+import ChatOpenLink from '../components/ChatOpenLink';
+import MonthPeriodPicker from '../components/MonthPeriodPicker';
 import PeriodRangePicker from '../components/PeriodRangePicker';
 import {
   Card,
@@ -169,10 +180,17 @@ function problemChatBadge(key, chat) {
 function ProblemChatWorkItem({
   chat, indicatorKey, indicatorTitle, indicatorShort, targetLabel,
   employeeId, employeeName, groupName, indicatorValue, indicatorDetail, periodLabel, onOpenWorks,
+  existingWork = null, onWorkChanged = null,
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [savedWork, setSavedWork] = useState(null);
+  const [savedWork, setSavedWork] = useState(existingWork || null);
+  useEffect(() => {
+    if (existingWork) setSavedWork(existingWork);
+  }, [existingWork]);
+  const effectiveWork = savedWork || existingWork;
+  const lastOpenedChat = useLastOpenedChat();
   const chatUrl = chat?.url || (chat?.uuid ? `https://online.saby.ru/consultations/${chat.uuid}` : '');
+  const isLastOpened = isSameChatTarget({ uuid: chat?.uuid, url: chatUrl, chatId: chat?.chatId }, lastOpenedChat);
   const metricText = problemChatMetric(indicatorKey, chat, targetLabel);
   const badge = problemChatBadge(indicatorKey, chat);
   const chatTitle = `Чат № ${chat?.chatId || '—'}${chat?.client ? ` · ${chat.client}` : ''}`;
@@ -207,28 +225,16 @@ function ProblemChatWorkItem({
         timingKey: chat?.timingKey || null,
         segment: chat?.segment ?? null,
       },
-      reason: draft.reason,
-      measure: draft.measure,
-      links: draft.links,
-      attachments: draft.attachments,
     };
-    const res = await fetch('/api/works', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    let json = null;
-    try { json = await res.json(); } catch { /* ignore */ }
-    if (!res.ok || !json?.ok || !json?.work) {
-      throw new Error(json?.error || `Не удалось сохранить проработку (HTTP ${res.status})`);
-    }
-    setSavedWork(json.work);
+    const work = await saveWorkDraft({ existingWork: effectiveWork, payload, draft });
+    setSavedWork(work);
+    if (onWorkChanged) onWorkChanged(work);
     setExpanded(false);
-    return json.work;
+    return work;
   };
 
   return (
-    <div className={`mpsp-drill-item is-chat-item ${expanded ? 'is-expanded' : ''}`}>
+    <div className={`mpsp-drill-item is-chat-item ${expanded ? 'is-expanded' : ''} ${isLastOpened ? 'is-last-opened-chat' : ''}`}>
       <div className="mpsp-drill-item-main">
         <span
           className={`mpsp-drill-score is-bad ${badge.wide ? 'is-text' : ''}`}
@@ -247,22 +253,24 @@ function ProblemChatWorkItem({
       </div>
       <div className="mpsp-drill-links">
         {chatUrl ? (
-          <a href={chatUrl} target="_blank" rel="noopener noreferrer">Открыть чат</a>
+          <ChatOpenLink href={chatUrl} target="_blank" rel="noopener noreferrer">Открыть чат</ChatOpenLink>
         ) : (
           <span className="mpsp-drill-no-link">ссылка на чат не указана</span>
         )}
         <button
           type="button"
-          className={`mpsp-work-toggle ${expanded ? 'is-active' : ''}`}
+          className={`mpsp-work-toggle ${expanded ? 'is-active' : ''} ${effectiveWork ? 'is-existing' : ''}`}
           onClick={() => setExpanded((prev) => !prev)}
           aria-expanded={expanded}
         >
-          Проработка
+          {effectiveWork ? 'Проработка уже есть' : 'Проработка'}
         </button>
       </div>
-      {savedWork && !expanded ? (
+      {effectiveWork && !expanded ? (
         <div className="mpsp-work-saved">
-          <span>Проработка сохранена</span>
+          <span>
+            Проработка уже есть · {workIndicatorShort(effectiveWork.indicatorKey, effectiveWork.indicatorShort)}
+          </span>
           {onOpenWorks ? (
             <button type="button" className="mpsp-work-link-btn" onClick={onOpenWorks}>
               Открыть «Задачи → Проработки»
@@ -273,15 +281,15 @@ function ProblemChatWorkItem({
       {expanded ? (
         <div className="mpsp-work-panel">
           <WorkEditor
-            initial={savedWork ? {
-              reason: savedWork.reason,
-              measure: savedWork.measure,
-              links: savedWork.links,
-              attachments: savedWork.attachments,
+            initial={effectiveWork ? {
+              reason: effectiveWork.reason,
+              measure: effectiveWork.measure,
+              links: effectiveWork.links,
+              attachments: effectiveWork.attachments,
             } : null}
             onSave={handleSave}
             onCancel={() => setExpanded(false)}
-            saveLabel="Сохранить проработку"
+            saveLabel={effectiveWork ? 'Сохранить изменения' : 'Сохранить проработку'}
           />
         </div>
       ) : null}
@@ -305,43 +313,33 @@ function workBasePayload(meta) {
   };
 }
 
-/** Сохранение проработки в «Задачи → Проработки» (POST /api/works). */
-function useMpspWorkSaver(payload) {
+/** Сохранение проработки в «Задачи → Проработки» (POST /api/works или PUT при наличии). */
+function useMpspWorkSaver(payload, existingWork = null, onWorkChanged = null) {
   const [expanded, setExpanded] = useState(false);
-  const [savedWork, setSavedWork] = useState(null);
+  const [savedWork, setSavedWork] = useState(existingWork || null);
+  useEffect(() => {
+    if (existingWork) setSavedWork(existingWork);
+  }, [existingWork]);
+  const effectiveWork = savedWork || existingWork;
   const handleSave = async (draft) => {
-    const res = await fetch('/api/works', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...payload,
-        reason: draft.reason,
-        measure: draft.measure,
-        links: draft.links,
-        attachments: draft.attachments,
-      }),
-    });
-    let json = null;
-    try { json = await res.json(); } catch { /* ignore */ }
-    if (!res.ok || !json?.ok || !json?.work) {
-      throw new Error(json?.error || `Не удалось сохранить проработку (HTTP ${res.status})`);
-    }
-    setSavedWork(json.work);
+    const work = await saveWorkDraft({ existingWork: effectiveWork, payload, draft });
+    setSavedWork(work);
+    if (onWorkChanged) onWorkChanged(work);
     setExpanded(false);
-    return json.work;
+    return work;
   };
-  return { expanded, setExpanded, savedWork, handleSave };
+  return { expanded, setExpanded, savedWork: effectiveWork, handleSave };
 }
 
-function MpspWorkToggle({ expanded, onToggle }) {
+function MpspWorkToggle({ expanded, onToggle, hasWork = false }) {
   return (
     <button
       type="button"
-      className={`mpsp-work-toggle ${expanded ? 'is-active' : ''}`}
+      className={`mpsp-work-toggle ${expanded ? 'is-active' : ''} ${hasWork ? 'is-existing' : ''}`}
       onClick={onToggle}
       aria-expanded={expanded}
     >
-      Проработка
+      {hasWork ? 'Проработка уже есть' : 'Проработка'}
     </button>
   );
 }
@@ -351,7 +349,9 @@ function MpspWorkExtras({ meta, expanded, setExpanded, savedWork, handleSave }) 
     <>
       {savedWork && !expanded ? (
         <div className="mpsp-work-saved">
-          <span>Проработка сохранена</span>
+          <span>
+            Проработка уже есть · {workIndicatorShort(savedWork.indicatorKey, savedWork.indicatorShort)}
+          </span>
           {meta.onOpenWorks ? (
             <button type="button" className="mpsp-work-link-btn" onClick={meta.onOpenWorks}>
               Открыть «Задачи → Проработки»
@@ -370,7 +370,7 @@ function MpspWorkExtras({ meta, expanded, setExpanded, savedWork, handleSave }) 
             } : null}
             onSave={handleSave}
             onCancel={() => setExpanded(false)}
-            saveLabel="Сохранить проработку"
+            saveLabel={savedWork ? 'Сохранить изменения' : 'Сохранить проработку'}
           />
         </div>
       ) : null}
@@ -379,7 +379,9 @@ function MpspWorkExtras({ meta, expanded, setExpanded, savedWork, handleSave }) 
 }
 
 /** Проблемный аудит FG с кнопкой «Проработка» (Задачи → Проработки). */
-function FgAuditWorkItem({ audit, meta }) {
+function FgAuditWorkItem({ audit, meta, existingWork = null, onWorkChanged = null }) {
+  const lastOpenedChat = useLastOpenedChat();
+  const isLastOpened = isSameChatTarget(audit.chatUrl, lastOpenedChat);
   const score = Number(audit.score);
   const scoreClass = Number.isFinite(score) && score >= 80 ? 'is-warn' : 'is-bad';
   const contextLinks = [
@@ -402,9 +404,9 @@ function FgAuditWorkItem({ audit, meta }) {
       chatUrl: null,
     },
     contextLinks,
-  });
+  }, existingWork, onWorkChanged);
   return (
-    <div className={`mpsp-drill-item is-work-item ${expanded ? 'is-expanded' : ''}`}>
+    <div className={`mpsp-drill-item is-work-item ${expanded ? 'is-expanded' : ''} ${isLastOpened ? 'is-last-opened-chat' : ''}`}>
       <div className="mpsp-drill-item-main">
         <span
           className={`mpsp-drill-score ${scoreClass}`}
@@ -435,9 +437,9 @@ function FgAuditWorkItem({ audit, meta }) {
           </a>
         ) : null}
         {audit.chatUrl ? (
-          <a href={audit.chatUrl} target="_blank" rel="noopener noreferrer">
+          <ChatOpenLink href={audit.chatUrl} target="_blank" rel="noopener noreferrer">
             Открыть чат
-          </a>
+          </ChatOpenLink>
         ) : null}
         {audit.recordingUrl ? (
           <a href={audit.recordingUrl} target="_blank" rel="noopener noreferrer">
@@ -452,7 +454,7 @@ function FgAuditWorkItem({ audit, meta }) {
         {!audit.auditUrl && !audit.chatUrl && !audit.recordingUrl && !audit.requestUrl ? (
           <span className="mpsp-drill-no-link">ссылки не загружены</span>
         ) : null}
-        <MpspWorkToggle expanded={expanded} onToggle={() => setExpanded((prev) => !prev)} />
+        <MpspWorkToggle expanded={expanded} onToggle={() => setExpanded((prev) => !prev)} hasWork={Boolean(savedWork)} />
       </div>
       <MpspWorkExtras
         meta={meta}
@@ -466,8 +468,10 @@ function FgAuditWorkItem({ audit, meta }) {
 }
 
 /** Низкая оценка CSAT (1–4) по дню с кнопкой «Проработка». */
-function CsatRatingWorkItem({ item, meta, csatThreshold }) {
+function CsatRatingWorkItem({ item, meta, csatThreshold, existingWork = null, onWorkChanged = null }) {
+  const lastOpenedChat = useLastOpenedChat();
   const itemChats = Array.isArray(item.chats) ? item.chats : [];
+  const isLastOpened = itemChats.some((chat) => isSameChatTarget(chat?.url, lastOpenedChat));
   const firstComment = itemChats.find((chat) => chat?.comment)?.comment || null;
   const contextLinks = itemChats
     .filter((chat) => chat?.url)
@@ -488,9 +492,9 @@ function CsatRatingWorkItem({ item, meta, csatThreshold }) {
       chatUrl: null,
     },
     contextLinks,
-  });
+  }, existingWork, onWorkChanged);
   return (
-    <div className={`mpsp-drill-item is-work-item ${expanded ? 'is-expanded' : ''}`}>
+    <div className={`mpsp-drill-item is-work-item ${expanded ? 'is-expanded' : ''} ${isLastOpened ? 'is-last-opened-chat' : ''}`}>
       <div className="mpsp-drill-item-main">
         <span
           className={`mpsp-drill-score ${Number(item.rating) <= 2 ? 'is-bad' : 'is-warn'}`}
@@ -512,7 +516,7 @@ function CsatRatingWorkItem({ item, meta, csatThreshold }) {
       </div>
       <div className="mpsp-drill-links">
         {itemChats.map((chat, chatIndex) => (chat?.url ? (
-          <a
+          <ChatOpenLink
             key={chat.uuid || `${item.date}-${item.rating}-${chatIndex}`}
             href={chat.url}
             target="_blank"
@@ -520,9 +524,9 @@ function CsatRatingWorkItem({ item, meta, csatThreshold }) {
             title={chat.comment ? `Комментарий клиента: ${chat.comment}` : chat.url}
           >
             {itemChats.length > 1 ? `Чат ${chatIndex + 1}` : 'Открыть чат'}
-          </a>
+          </ChatOpenLink>
         ) : null))}
-        <MpspWorkToggle expanded={expanded} onToggle={() => setExpanded((prev) => !prev)} />
+        <MpspWorkToggle expanded={expanded} onToggle={() => setExpanded((prev) => !prev)} hasWork={Boolean(savedWork)} />
       </div>
       <MpspWorkExtras
         meta={meta}
@@ -536,14 +540,14 @@ function CsatRatingWorkItem({ item, meta, csatThreshold }) {
 }
 
 /** Подтверждённый негатив CSAT с кнопкой «Проработка». */
-function CsatNegativeWorkItem({ meta, negatives }) {
+function CsatNegativeWorkItem({ meta, negatives, existingWork = null, onWorkChanged = null }) {
   const metricText = `Подтверждённый негатив — снижение CSAT на 1 · негативов: ${fmtMpspKpiValue(negatives)}`;
   const { expanded, setExpanded, savedWork, handleSave } = useMpspWorkSaver({
     ...workBasePayload(meta),
     metricText,
     chat: {},
     contextLinks: [],
-  });
+  }, existingWork, onWorkChanged);
   return (
     <div className={`mpsp-drill-item is-work-item ${expanded ? 'is-expanded' : ''}`}>
       <div className="mpsp-drill-item-main">
@@ -564,7 +568,7 @@ function CsatNegativeWorkItem({ meta, negatives }) {
         </div>
       </div>
       <div className="mpsp-drill-links">
-        <MpspWorkToggle expanded={expanded} onToggle={() => setExpanded((prev) => !prev)} />
+        <MpspWorkToggle expanded={expanded} onToggle={() => setExpanded((prev) => !prev)} hasWork={Boolean(savedWork)} />
       </div>
       <MpspWorkExtras
         meta={meta}
@@ -591,6 +595,8 @@ function MpspDrillModal({
   row = null, indicator = null, indicatorDef = null, periodLabel = '',
   onNavigate = null, onClose,
 }) {
+  const [works, setWorks] = useState([]);
+
   useEffect(() => {
     if (!drill) return undefined;
     const onKey = (event) => {
@@ -599,6 +605,29 @@ function MpspDrillModal({
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [drill, onClose]);
+
+  useEffect(() => {
+    if (!drill) return undefined;
+    let cancelled = false;
+    fetch(`/api/works?t=${Date.now()}`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!cancelled && json && Array.isArray(json.works)) setWorks(json.works);
+      })
+      .catch(() => { /* API проработок доступно только в dev-режиме */ });
+    return () => { cancelled = true; };
+  }, [drill]);
+
+  const handleWorkChanged = (work) => {
+    if (!work?.id) return;
+    setWorks((prev) => {
+      const index = prev.findIndex((item) => String(item.id) === String(work.id));
+      if (index < 0) return [work, ...prev];
+      const next = prev.slice();
+      next[index] = work;
+      return next;
+    });
+  };
 
   if (!drill) return null;
   const isFg = drill.kind === 'fg';
@@ -710,6 +739,8 @@ function MpspDrillModal({
                     indicatorDetail={indicator?.detailLabel || ''}
                     periodLabel={periodLabel || ''}
                     onOpenWorks={onNavigate ? () => onNavigate('works', { indicator: chatIndicatorKey }) : null}
+                    existingWork={findExistingWorkForChat(works, chat)}
+                    onWorkChanged={handleWorkChanged}
                   />
                 ))}
               </div>
@@ -731,6 +762,8 @@ function MpspDrillModal({
                     key={`${audit.uuid || audit.docId || audit.docNumber || index}`}
                     audit={audit}
                     meta={workMeta}
+                    existingWork={findExistingWorkForAudit(works, audit, workMeta)}
+                    onWorkChanged={handleWorkChanged}
                   />
                 ))}
               </div>
@@ -782,10 +815,17 @@ function MpspDrillModal({
                       item={item}
                       meta={workMeta}
                       csatThreshold={csatThreshold}
+                      existingWork={findExistingWorkForCsatRating(works, item, workMeta)}
+                      onWorkChanged={handleWorkChanged}
                     />
                   ))}
                   {negatives > 0 ? (
-                    <CsatNegativeWorkItem meta={workMeta} negatives={negatives} />
+                    <CsatNegativeWorkItem
+                      meta={workMeta}
+                      negatives={negatives}
+                      existingWork={findExistingWorkForCsatNegative(works, workMeta)}
+                      onWorkChanged={handleWorkChanged}
+                    />
                   ) : null}
                 </div>
               </>
@@ -866,7 +906,6 @@ export default function OverviewPage({ dataset, onNavigate }) {
   const activeLineId = normalizeLineId(lineRaw, directionId);
   const activeLine = getOverviewLine(activeLineId);
   const availableLines = linesForDirection(directionId);
-  const directionLabel = (OVERVIEW_DIRECTIONS.find((d) => d.id === directionId) || OVERVIEW_DIRECTIONS[0]).label;
   const [mpspGroupRaw, setMpspGroupRaw] = usePersistentState('overview.groupKey', '');
   const [absenceGroupRaw, setAbsenceGroupRaw] = usePersistentState('overview.absenceGroupKey', '');
   const mpspGroupOption = activeLine.groups.find((group) => group.value === mpspGroupRaw) || null;
@@ -1123,7 +1162,6 @@ export default function OverviewPage({ dataset, onNavigate }) {
       <PageHeader
         eyebrow="Сводка"
         title="Сводка аналитики"
-        subtitle={`${directionLabel} · ${activeLine.label} · данные по событиям и последний срез чатов`}
         actions={
           <div className="overview-filters">
             <label className="select-wrap">
@@ -1502,10 +1540,50 @@ export default function OverviewPage({ dataset, onNavigate }) {
         )}
       </Card>
 
+      {activeChatLineKey ? (
+        <Card className="chat-banner">
+          <div className="chat-banner-head">
+            <div>
+              <div className="chat-banner-title">
+                <span className="chat-banner-icon">
+                  <MessageSquare size={16} />
+                </span>
+                Чаты
+              </div>
+              <div className="chat-banner-sub">
+                {activeChatLineLabel} · Последний срез: {latestSnap ? fmtDateTime(latestSnap.ts.replace(' ', 'T')) : 'нет данных'}
+                {latestSnap ? ` · ${latestSnap.rows.length} операторов в срезе` : ''}
+              </div>
+            </div>
+            <button type="button" className="btn-primary" onClick={() => onNavigate('chats')}>
+              Открыть раздел <ArrowRight size={14} />
+            </button>
+          </div>
+          <div className="chat-banner-tiles">
+            {chatTiles.map(({ key, value, icon: Icon }) => (
+              <div className="chat-tile" key={key}>
+                <span
+                  className="chat-tile-icon"
+                  style={{
+                    color: CHAT_METRICS[key].color,
+                    background: `${CHAT_METRICS[key].color}1f`,
+                  }}
+                >
+                  <Icon size={16} />
+                </span>
+                <div>
+                  <div className="chat-tile-value">{value != null ? fmtNum(value) : '—'}</div>
+                  <div className="chat-tile-label">{CHAT_METRICS[key].label}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : null}
+
       <Card className="absence-card">
         <CardHeader
           title="Отсутствия"
-          subtitle={`${period.label} · ${activeLine.label}${absenceGroupOption ? ` · ${absenceGroupOption.label}` : ''}`}
           actions={
             <div className="absence-controls">
               <label className="select-wrap select-wrap-compact absence-group-select">
@@ -1522,26 +1600,11 @@ export default function OverviewPage({ dataset, onNavigate }) {
                   ))}
                 </select>
               </label>
-              <label className="select-wrap select-wrap-compact absence-period-select">
-                <span className="select-label">Период</span>
-                <select
-                  className="select"
-                  value={activePeriodKey}
-                  onChange={(e) => setPeriodKey(e.target.value)}
-                  aria-label="Период отсутствий"
-                >
-                  {periods.map((p) => (
-                    <option key={p.key} value={p.key}>{p.label}</option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                className="link-btn"
-                onClick={() => onNavigate('violations', { period: period.key })}
-              >
-                Все отсутствия
-              </button>
+              <MonthPeriodPicker
+                value={activePeriodKey}
+                periods={periods}
+                onChange={(nextKey) => setPeriodKey(nextKey)}
+              />
             </div>
           }
         />
@@ -1549,7 +1612,6 @@ export default function OverviewPage({ dataset, onNavigate }) {
           <div className="absence-panel absence-structure-panel">
             <div className="absence-panel-head">
               <span className="absence-panel-title">Структура событий</span>
-              <span className="absence-panel-note">доли категорий</span>
             </div>
             <div className="absence-donut">
               <div className="absence-donut-chart">
@@ -1645,7 +1707,6 @@ export default function OverviewPage({ dataset, onNavigate }) {
             <div className="absence-panel absence-dept-panel">
               <div className="absence-panel-head">
                 <span className="absence-panel-title">События по подразделениям</span>
-                <span className="absence-panel-note">{summary.deptCount} подразделений · {period.label}</span>
               </div>
               {deptData.length === 0 ? (
                 <EmptyState
@@ -1718,7 +1779,6 @@ export default function OverviewPage({ dataset, onNavigate }) {
         <div className="absence-panel absence-trend-panel">
           <div className="absence-panel-head">
             <span className="absence-panel-title">Динамика по месяцам</span>
-            <span className="absence-panel-note">общее число событий в сохранённых отчётах</span>
           </div>
           <div className="chart-box absence-trend-chart" style={{ height: 132 }}>
             <ResponsiveContainer width="100%" height="100%">
@@ -1759,47 +1819,6 @@ export default function OverviewPage({ dataset, onNavigate }) {
           </div>
         </div>
       </Card>
-
-      {activeChatLineKey ? (
-        <Card className="chat-banner">
-          <div className="chat-banner-head">
-            <div>
-              <div className="chat-banner-title">
-                <span className="chat-banner-icon">
-                  <MessageSquare size={16} />
-                </span>
-                Чаты
-              </div>
-              <div className="chat-banner-sub">
-                {activeChatLineLabel} · Последний срез: {latestSnap ? fmtDateTime(latestSnap.ts.replace(' ', 'T')) : 'нет данных'}
-                {latestSnap ? ` · ${latestSnap.rows.length} операторов в срезе` : ''}
-              </div>
-            </div>
-            <button type="button" className="btn-primary" onClick={() => onNavigate('chats')}>
-              Открыть раздел <ArrowRight size={14} />
-            </button>
-          </div>
-          <div className="chat-banner-tiles">
-            {chatTiles.map(({ key, value, icon: Icon }) => (
-              <div className="chat-tile" key={key}>
-                <span
-                  className="chat-tile-icon"
-                  style={{
-                    color: CHAT_METRICS[key].color,
-                    background: `${CHAT_METRICS[key].color}1f`,
-                  }}
-                >
-                  <Icon size={16} />
-                </span>
-                <div>
-                  <div className="chat-tile-value">{value != null ? fmtNum(value) : '—'}</div>
-                  <div className="chat-tile-label">{CHAT_METRICS[key].label}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
-      ) : null}
 
       <MpspDrillModal
         drill={mpspDrill}

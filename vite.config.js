@@ -22,8 +22,14 @@ const CHATS_INITIAL_DELAY_MS = 4000;
 // Фоновый сбор чатов включён: первый срез через 4 секунды после старта dev-сервера,
 // далее с интервалом CHATS_INTERVAL_MS. Чтобы приостановить, поставить false и перезапустить dev-сервер.
 const CHATS_BACKGROUND_ENABLED = true;
+// Автоматическая выгрузка отсутствий/реестра/графика из Saby: при старте dev-сервера
+// проверяем последний успешный запуск и запускаем синхронизацию, если прошло больше
+// SABY_AUTO_INTERVAL_MS (текущий месяц + отсутствующие месяцы последних трёх).
+const SABY_AUTO_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const SABY_AUTO_INITIAL_DELAY_MS = 5000;
+const SABY_BACKGROUND_ENABLED = true;
 
-const SABY_JOB = {
+const SABY_JOB = globalThis.__workpulseSabyJob || (globalThis.__workpulseSabyJob = {
   running: false,
   startedAt: null,
   finishedAt: null,
@@ -31,7 +37,11 @@ const SABY_JOB = {
   log: [],
   exitCode: null,
   error: null,
-};
+  nextRunAt: null,
+  lastTrigger: null,
+  timer: null,
+  scheduleGeneration: 0,
+});
 
 // Состояние фонового сбора чатов держим на globalThis, чтобы таймер не
 // дублировался при перезапуске dev-сервера из-за правки vite.config.js.
@@ -208,18 +218,69 @@ function buildSabyStatus() {
     exitCode: SABY_JOB.exitCode,
     error: SABY_JOB.error,
     log: SABY_JOB.log,
+    nextRunAt: SABY_BACKGROUND_ENABLED ? SABY_JOB.nextRunAt : null,
+    lastTrigger: SABY_JOB.lastTrigger,
+    intervalMs: SABY_AUTO_INTERVAL_MS,
+    backgroundEnabled: SABY_BACKGROUND_ENABLED,
     hasSession: fs.existsSync(SESSION_FILE) || Boolean(process.env.SABY_COOKIES),
     state: readPersistedState(),
   };
 }
 
-function startSabySync() {
+function scheduleSabySync(server) {
+  if (SABY_JOB.timer) {
+    clearTimeout(SABY_JOB.timer);
+    SABY_JOB.timer = null;
+  }
+  const generation = SABY_JOB.scheduleGeneration + 1;
+  SABY_JOB.scheduleGeneration = generation;
+  if (!SABY_BACKGROUND_ENABLED) {
+    SABY_JOB.nextRunAt = null;
+    return;
+  }
+  const persisted = readPersistedState();
+  const lastFinishedMs = Date.parse(persisted?.finishedAt || '') || 0;
+  const initialDelay = lastFinishedMs && Date.now() - lastFinishedMs < SABY_AUTO_INTERVAL_MS
+    ? Math.max(1000, SABY_AUTO_INTERVAL_MS - (Date.now() - lastFinishedMs))
+    : SABY_AUTO_INITIAL_DELAY_MS;
+  const tick = (delay) => {
+    if (SABY_JOB.scheduleGeneration !== generation) return;
+    SABY_JOB.nextRunAt = new Date(Date.now() + delay).toISOString();
+    SABY_JOB.timer = setTimeout(() => {
+      if (SABY_JOB.scheduleGeneration !== generation) return;
+      SABY_JOB.timer = null;
+      if (!SABY_JOB.running) {
+        const latest = readPersistedState();
+        const latestFinishedMs = Date.parse(latest?.finishedAt || '') || 0;
+        if (!latestFinishedMs || Date.now() - latestFinishedMs >= SABY_AUTO_INTERVAL_MS - 5 * 60 * 1000) {
+          startSabySync('schedule');
+        }
+      }
+      tick(SABY_AUTO_INTERVAL_MS);
+    }, delay);
+    if (typeof SABY_JOB.timer.unref === 'function') SABY_JOB.timer.unref();
+  };
+  tick(initialDelay);
+  const stop = () => {
+    if (SABY_JOB.scheduleGeneration !== generation) return;
+    SABY_JOB.scheduleGeneration += 1;
+    SABY_JOB.nextRunAt = null;
+    if (SABY_JOB.timer) {
+      clearTimeout(SABY_JOB.timer);
+      SABY_JOB.timer = null;
+    }
+  };
+  if (server?.httpServer?.once) server.httpServer.once('close', stop);
+}
+
+function startSabySync(trigger = 'manual') {
   if (SABY_JOB.running) return false;
   SABY_JOB.running = true;
   SABY_JOB.startedAt = new Date().toISOString();
   SABY_JOB.finishedAt = null;
   SABY_JOB.exitCode = null;
   SABY_JOB.error = null;
+  SABY_JOB.lastTrigger = trigger;
   SABY_JOB.log = [];
   SABY_JOB.progress = { step: 'Запуск синхронизации с Saby…', done: 0, total: 0 };
 
@@ -779,6 +840,7 @@ function dataApiPlugin() {
       registerWorksApi(server);
 
       scheduleChatsSync(server);
+      scheduleSabySync(server);
     },
   };
 }

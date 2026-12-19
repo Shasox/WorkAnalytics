@@ -45,6 +45,8 @@ import {
 } from '../lib/chatFilters';
 import { usePersistentState } from '../lib/persistentState';
 import { fmtDate, fmtDateShort, fmtDateTime, fmtDayLabel, fmtDuration, fmtNum, fmtRange, initials } from '../lib/format';
+import { isSameChatTarget, useLastOpenedChat } from '../lib/chatOpenTracker';
+import ChatOpenLink from '../components/ChatOpenLink';
 import PeriodRangePicker from '../components/PeriodRangePicker';
 import {
   Badge,
@@ -563,6 +565,7 @@ function ScopeSelects({
 }
 
 export default function ChatsPage({ dataset, chatsSync = null }) {
+  const lastOpenedChat = useLastOpenedChat();
   const defaultLineKey = dataset.chats.line?.folder || dataset.chats.line?.key || 'channel,334073';
   const lineOptions = useMemo(() => (
     dataset.chats.lines?.length
@@ -2590,9 +2593,11 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                     const chatKey = String(item.id);
                     const expanded = Boolean(item.hasResume && expandedDetailChats.has(chatKey));
                     const colSpan = showSolutionCol ? 8 : 7;
+                    const detailChatUrl = item.uuid ? `https://online.saby.ru/consultations/${item.uuid}` : '';
+                    const isLastOpened = isSameChatTarget({ uuid: item.uuid, url: detailChatUrl, chatId: item.id }, lastOpenedChat);
                     return (
                       <Fragment key={`${item.status}-${item.id}-${item.time || ''}`}>
-                        <tr className={item.hasResume ? 'detail-resumed-row' : undefined}>
+                        <tr className={[item.hasResume ? 'detail-resumed-row' : '', isLastOpened ? 'is-last-opened-row' : ''].filter(Boolean).join(' ')}>
                           <td className="num nowrap">
                             <div className="detail-time-cell">
                               {item.hasResume ? (
@@ -2622,19 +2627,21 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                                 </Badge>
                               ) : null}
                               {Number(timing?.autoReplyCount) > 0 ? <AutoReplyBadge timing={timing} /> : null}
+                              {isLastOpened ? <span className="last-opened-row-tag">открыт последним</span> : null}
                             </div>
                           </td>
                           <td>
                             {item.uuid ? (
-                              <a
+                              <ChatOpenLink
                                 className="chat-id-chip chat-id-link"
-                                href={`https://online.saby.ru/consultations/${item.uuid}`}
+                                href={detailChatUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                mark="compact"
                                 title={`Открыть чат #${item.id} в Saby`}
                               >
                                 #{item.id}
-                              </a>
+                              </ChatOpenLink>
                             ) : (
                               <span className="chat-id-chip" title={`Чат #${item.id}`}>#{item.id}</span>
                             )}
@@ -2836,8 +2843,12 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                   const hasLive = st.polls > 0;
                   const hasClosedDetails = (o.closedChats?.length || 0) > 0;
                   const deptLabel = o.dept || (o.groupName && o.groupName !== 'Без группы' ? o.groupName : '');
+                  const operatorHasLastOpened = shownChats.some((id) => {
+                    const uuid = uuidForChat(id);
+                    return uuid && isSameChatTarget({ uuid, url: `https://online.saby.ru/consultations/${uuid}` }, lastOpenedChat);
+                  });
                   return (
-                    <tr key={o.uuid || o.op}>
+                    <tr key={o.uuid || o.op} className={operatorHasLastOpened ? 'is-last-opened-row' : undefined}>
                       <td>
                         <div className="person-cell">
                           <span className="avatar avatar-sm">{initials(o.op)}</span>
@@ -2853,16 +2864,17 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                             {shownChats.map((id) => {
                               const uuid = uuidForChat(id);
                               return uuid ? (
-                                <a
+                                <ChatOpenLink
                                   key={id}
                                   className="chat-id-chip chat-id-link"
                                   href={`https://online.saby.ru/consultations/${uuid}`}
                                   target="_blank"
                                   rel="noopener noreferrer"
+                                  mark="compact"
                                   title={`Открыть чат #${id} в Saby`}
                                 >
                                   #{id}
-                                </a>
+                                </ChatOpenLink>
                               ) : (
                                 <span key={id} className="chat-id-chip" title={`ID чата ${id}`}>#{id}</span>
                               );
@@ -3129,23 +3141,26 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                 <tbody>
                   {timeFiltered.map((t) => {
                     const st = BASE_STATUS_META[t.status] || { label: t.status || '—', tone: 'neutral' };
+                    const timeChatUrl = t.uuid ? `https://online.saby.ru/consultations/${t.uuid}` : '';
+                    const isLastOpened = isSameChatTarget({ uuid: t.uuid, url: timeChatUrl, chatId: t.id }, lastOpenedChat);
                     return (
-                      <tr key={t.key || `${t.id}:${t.segment || 1}`} className={t.resumed ? 'is-resumed-row' : undefined}>
+                      <tr key={t.key || `${t.id}:${t.segment || 1}`} className={[t.resumed ? 'is-resumed-row' : '', isLastOpened ? 'is-last-opened-row' : ''].filter(Boolean).join(' ')}>
                         <td className="nowrap">{fmtDateShort(t.day)}</td>
                         <td className="nowrap" title={t.createdAt ? `Создан: ${fmtDateTime(t.createdAt)}` : undefined}>
                           {fmtChatCreatedClock(t.createdAt) || '—'}
                         </td>
                         <td>
                           {t.uuid ? (
-                            <a
+                            <ChatOpenLink
                               className="chat-id-chip chat-id-link"
-                              href={`https://online.saby.ru/consultations/${t.uuid}`}
+                              href={timeChatUrl}
                               target="_blank"
                               rel="noopener noreferrer"
+                              mark="compact"
                               title={`Открыть чат #${t.id} в Saby`}
                             >
                               #{t.id}
-                            </a>
+                            </ChatOpenLink>
                           ) : (
                             <span className="chat-id-chip" title={`Чат #${t.id}`}>#{t.id}</span>
                           )}
@@ -3181,6 +3196,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                             {t.resumed ? <Badge tone="orange" dot>Возобновлён</Badge> : null}
                             {t.noReply ? <Badge tone="red" dot>Не ответил</Badge> : null}
                             <AutoReplyBadge timing={t} />
+                            {isLastOpened ? <span className="last-opened-row-tag">открыт последним</span> : null}
                           </div>
                           {Number(t.sessionsTotal) > 1 || Number(t.segment) > 1 ? (
                             <div className="detail-session-note">

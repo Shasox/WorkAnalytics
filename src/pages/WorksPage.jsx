@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pencil, RefreshCw } from 'lucide-react';
 import { Card, CardHeader, EmptyState, PageHeader } from '../components/ui';
 import WorkEditor from '../components/WorkEditor';
+import ChatOpenLink from '../components/ChatOpenLink';
+import { isChatUrl, isSameChatTarget, useLastOpenedChat } from '../lib/chatOpenTracker';
 import { fmtDate, fmtDateTime } from '../lib/format';
 import {
   WORK_INDICATOR_ORDER,
@@ -21,6 +23,7 @@ function workIndicatorKeyOf(work) {
  * отредактировать.
  */
 export default function WorksPage({ initialIndicator = '' }) {
+  const lastOpenedChat = useLastOpenedChat();
   const [works, setWorks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -179,8 +182,15 @@ export default function WorksPage({ initialIndicator = '' }) {
               ].filter(Boolean);
               const contextLinks = Array.isArray(work.contextLinks) ? work.contextLinks : [];
               const isEditing = editingId === work.id;
+              const hasLastOpenedChat = isSameChatTarget({
+                uuid: chat.chatUuid,
+                url: chat.chatUrl,
+                chatId: chat.chatId,
+              }, lastOpenedChat) || contextLinks.some((link) => (
+                isChatUrl(link?.url) && isSameChatTarget(link.url, lastOpenedChat)
+              ));
               return (
-                <article className={`work-item ${isEditing ? 'is-editing' : ''}`} key={work.id}>
+                <article className={`work-item ${isEditing ? 'is-editing' : ''} ${hasLastOpenedChat ? 'is-last-opened-row' : ''}`} key={work.id}>
                   <div className="work-item-head">
                     <div className="work-item-title-wrap">
                       <span className="work-indicator-badge" title={fullTitle}>{short}</span>
@@ -215,20 +225,32 @@ export default function WorksPage({ initialIndicator = '' }) {
                         <span className="work-context-main">{chatBits.join(' · ')}</span>
                       ) : null}
                       {chat.chatUrl ? (
-                        <a href={chat.chatUrl} target="_blank" rel="noopener noreferrer">
+                        <ChatOpenLink href={chat.chatUrl} target="_blank" rel="noopener noreferrer">
                           Открыть чат
-                        </a>
+                        </ChatOpenLink>
                       ) : null}
                       {contextLinks.map((link, linkIndex) => (
-                        <a
-                          key={link.id || link.url || linkIndex}
-                          href={link.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title={link.url}
-                        >
-                          {link.title || 'Открыть'}
-                        </a>
+                        isChatUrl(link.url) ? (
+                          <ChatOpenLink
+                            key={link.id || link.url || linkIndex}
+                            href={link.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={link.url}
+                          >
+                            {link.title || 'Открыть'}
+                          </ChatOpenLink>
+                        ) : (
+                          <a
+                            key={link.id || link.url || linkIndex}
+                            href={link.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={link.url}
+                          >
+                            {link.title || 'Открыть'}
+                          </a>
+                        )
                       ))}
                     </div>
                   ) : null}

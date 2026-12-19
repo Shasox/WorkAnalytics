@@ -80,7 +80,7 @@ export const OVERVIEW_LINES = [
     employeeGroups: ['Группа Старухина', 'Группа Бачурина', 'Группа Ситниковой', 'Группа Короткевич', 'Группа Колесова'],
     eventDepts: [
       'Группа Старухина', 'Группа Бачурина', 'Группа Ситниковой', 'Группа Короткевич', 'Группа Колесова',
-      'Ночники 1 линия',
+      'Ночники 1 линия', '1ая линия ночники ЭДО и EDI',
     ],
     groups: EDO_1L_GROUPS,
   },
@@ -91,7 +91,7 @@ export const OVERVIEW_LINES = [
     chatLineKey: 'channel,2834849',
     defaultMpspGroup: '2л ЭДО и БП',
     employeeGroups: ['2ая линия ЭДО'],
-    eventDepts: ['2ая линия ЭДО'],
+    eventDepts: ['2ая линия ЭДО', '2ая линия ночники ЭДО и EDI'],
     groups: EDO_2L_GROUPS,
   },
   {

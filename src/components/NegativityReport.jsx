@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Badge } from './ui';
+import ChatOpenLink from './ChatOpenLink';
 import {
   FORBIDDEN_PHRASES,
   NEGATIVE_SCENARIOS,
@@ -474,7 +475,7 @@ export default function NegativityReport({ item, compact = false }) {
                 <div className="neg-draft-row">
                   <span>Ссылка на источник</span>
                   {safeTaskUrl ? (
-                    <a href={safeTaskUrl} target="_blank" rel="noreferrer">{safeTaskUrl}</a>
+                    <ChatOpenLink href={safeTaskUrl} target="_blank" rel="noreferrer">{safeTaskUrl}</ChatOpenLink>
                   ) : <b>—</b>}
                 </div>
                 <div className="neg-draft-block">

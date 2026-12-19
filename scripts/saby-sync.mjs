@@ -40,6 +40,52 @@ function hasSabySnapshot(history, key) {
   return (history.get(key) || []).some((s) => (s.source || 'report') === 'saby');
 }
 
+/** Нормализует месяц из CLI: `2026-08`, `2026-8` или `26.08` → `YYYY-MM`. */
+export function normalizeMonthArg(value) {
+  const raw = String(value || '').trim();
+  let year;
+  let month;
+  let m = /^(\d{4})[-./](\d{1,2})$/.exec(raw);
+  if (m) {
+    year = Number(m[1]);
+    month = Number(m[2]);
+  } else {
+    m = /^(\d{2})[./](\d{1,2})$/.exec(raw);
+    if (!m) throw new Error(`Неверный формат месяца «${raw}» (ожидается YYYY-MM или YY.MM)`);
+    year = 2000 + Number(m[1]);
+    month = Number(m[2]);
+  }
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+    throw new Error(`Неверный месяц «${raw}»`);
+  }
+  return { year, month, key: periodKey(year, month) };
+}
+
+/** Разбирает `--months=2026-08,2026-09` / `--month=2026-08` (как у kpi:sync). */
+export function parseRequestedMonths(argv = process.argv.slice(2)) {
+  const raw = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = String(argv[i] || '');
+    if (arg.startsWith('--months=')) raw.push(...arg.slice('--months='.length).split(','));
+    else if (arg === '--months' && argv[i + 1]) {
+      raw.push(...String(argv[i + 1]).split(','));
+      i += 1;
+    } else if (arg.startsWith('--month=')) raw.push(arg.slice('--month='.length));
+    else if (arg === '--month' && argv[i + 1]) {
+      raw.push(String(argv[i + 1]));
+      i += 1;
+    }
+  }
+  const map = new Map();
+  for (const item of raw) {
+    const text = String(item || '').trim();
+    if (!text) continue;
+    const normalized = normalizeMonthArg(text);
+    map.set(normalized.key, normalized);
+  }
+  return [...map.values()].sort((a, b) => a.key.localeCompare(b.key));
+}
+
 /**
  * Периоды, которые нужно обновить из Saby.
  *
@@ -47,9 +93,16 @@ function hasSabySnapshot(history, key) {
  * ТЕКУЩИЙ календарный месяц — прошедшие месяцы уже закрыты и не меняются;
  * дополнительно добираются только те месяцы из последних трёх, по которым
  * ещё нет снимков Saby (первый запуск / пропуск). При --full принудительно
- * обновляются все последние 3 месяца.
+ * обновляются все последние 3 месяца. Явный список месяцев (`months` /
+ * `--months=2026-08,2026-09`) позволяет разово догрузить исторические месяцы.
  */
-export function getTargetPeriods(now = new Date(), { full = false } = {}) {
+export function getTargetPeriods(now = new Date(), { full = false, months: requested = null } = {}) {
+  if (Array.isArray(requested) && requested.length) {
+    return requested.map((m) => {
+      const normalized = normalizeMonthArg(m.key || `${m.year}-${m.month}`);
+      return { year: normalized.year, month: normalized.month, key: normalized.key };
+    });
+  }
   const months = [];
   for (let i = 2; i >= 0; i -= 1) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
@@ -101,10 +154,28 @@ async function main() {
   }
 
   const full = process.argv.includes('--full');
-  const months = getTargetPeriods(new Date(), { full });
+  let requestedMonths = [];
+  try {
+    requestedMonths = parseRequestedMonths();
+  } catch (err) {
+    console.error(`[saby] ${err.message}`);
+    process.exitCode = 1;
+    return;
+  }
+  const now = new Date();
+  const months = getTargetPeriods(now, { full, months: requestedMonths });
+  const currentMonthKey = periodKey(now.getFullYear(), now.getMonth() + 1);
+  // При разовой загрузке только исторических месяцев (--months=2026-08,2026-09)
+  // не перезаписываем актуальный реестр сотрудников данными старого месяца.
+  const shouldUpdateEmployees = !requestedMonths.length
+    || months.some((m) => m.key === currentMonthKey);
   log(
     `К обновлению: ${months.map((m) => monthLabel(m.year, m.month)).join(', ') || 'нет периодов'}` +
-    `${full ? ' (полное обновление 3 месяцев)' : ' (текущий месяц + отсутствующие в истории)'}`,
+    `${requestedMonths.length
+      ? ' (указанные месяцы)'
+      : full
+        ? ' (полное обновление 3 месяцев)'
+        : ' (текущий месяц + отсутствующие в истории)'}`,
   );
   progress({ step: 'Подключение к Saby…', done: 0, total: months.length });
 
@@ -147,7 +218,7 @@ async function main() {
   }
 
   let employeesInfo = null;
-  if (orgSource) {
+  if (orgSource && shouldUpdateEmployees) {
     const saved = saveEmployeesSnapshot(orgSource);
     employeesInfo = {
       total: orgSource.total,
@@ -157,6 +228,8 @@ async function main() {
       syncedAt: orgSource.syncedAt,
     };
     log(`Реестр сотрудников: ${orgSource.total} чел., групп ${orgSource.groups.length}${saved.added ? ' · новый снимок' : ' · без изменений'}`);
+  } else if (orgSource) {
+    log('Реестр сотрудников: загрузка исторических месяцев — актуальный реестр не перезаписывается');
   }
 
   // Нарушения рабочего графика: обновляем сегодняшний день и добираем
