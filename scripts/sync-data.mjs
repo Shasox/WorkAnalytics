@@ -29,6 +29,7 @@ import {
   seedOperatorDirectoryFromNamesFile, seedOperatorDirectoryFromShiftCache,
 } from './operator-directory.mjs';
 import { loadShiftCache, mskStamp } from './shifts.mjs';
+import { buildMpspData } from './mpsp.mjs';
 import { SCHEDULE_THRESHOLDS } from './schedule-violations.mjs';
 import { assignedToQueueAtOf, loadChatArrivals } from './chat-arrivals.mjs';
 
@@ -992,6 +993,22 @@ export function buildDataset() {
   const chats = loadChats();
   const scheduleViolations = loadScheduleViolations();
   const sabyState = readSabyState();
+  // МПСП за закрытые дни: новые дни фиксируются один раз (data/history/mpsp),
+  // уже сохранённые снимки не перезаписываются. FG/CSAT берутся из KPI-снимка Saby.
+  let mpsp = {
+    latestDay: null, days: {}, kpi: null, sourceUrl: null, addedDays: [], skippedDays: [],
+  };
+  try {
+    mpsp = buildMpspData({
+      timings: chats.chatTimings || [],
+      lineKey: CHAT_LINE.folder,
+      lineName: chats.line?.name || CHAT_LINE.name,
+      todayDay: mskStamp().day,
+      warnings,
+    });
+  } catch (err) {
+    warnings.push(`МПСП: не удалось рассчитать снимки закрытых дней — ${err.message}`);
+  }
   // В dataset.chats верхний уровень — это 1-я линия (для совместимости),
   // поэтому в byLine храним только остальные линии, чтобы не дублировать данные.
   const secondaryByLine = {};
@@ -1011,6 +1028,7 @@ export function buildDataset() {
       historySnapshots: violations.periods.reduce((sum, p) => sum + (p.history?.length || 0), 0),
     },
     warnings: [...warnings, ...violations.warnings, ...chats.warnings],
+    mpsp,
     saby: sabyState ? {
       lastSyncAt: sabyState.finishedAt || null,
       ok: Boolean(sabyState.ok),
@@ -1076,6 +1094,14 @@ export function buildDataset() {
       console.log(`[sync] Чаты [${lineMeta.name}]: данных пока нет`);
     }
   }
+  const mpspDays = Object.keys(mpsp.days || {});
+  const mpspLatest = mpsp.latestDay ? mpsp.days[mpsp.latestDay] : null;
+  console.log(
+    `[sync] МПСП: закрытых дней ${mpspDays.length}` +
+    `${mpspLatest ? `, последний ${mpsp.latestDay} — ${String(mpspLatest.total).replace('.', ',')}%` : ''}` +
+    `${mpsp.addedDays?.length ? `, зафиксировано новых: ${mpsp.addedDays.join(', ')}` : ''}` +
+    `${mpsp.kpi ? `, KPI от ${mpsp.kpi.fetchedAt || '—'}` : ', KPI-снимка FG/CSAT нет'}`,
+  );
   const svViolations = scheduleViolations.violations.filter((v) => v.severity === 'violation').length;
   const svChecks = scheduleViolations.violations.length - svViolations;
   console.log(`[sync] Нарушения графика: дней ${scheduleViolations.days.length}, нарушений ${svViolations}, на проверку ${svChecks}${scheduleViolations.lastUpdatedAt ? `, обновлено ${scheduleViolations.lastUpdatedAt}` : ''}`);

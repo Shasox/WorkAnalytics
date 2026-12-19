@@ -23,6 +23,7 @@
   "scripts": {
     "sync": "node scripts/sync-data.mjs",
     "saby:sync": "node scripts/saby-sync.mjs",
+    "kpi:sync": "node scripts/kpi-sync.mjs",
     "chats:sync": "node scripts/chats-sync.mjs",
     "schedule:sync": "node scripts/schedule-violations-sync.mjs",
     "dev": "vite",

@@ -36,6 +36,7 @@ import {
   CHAT_TIMELINE_LIMIT, CHAT_TIMELINE_VERSION, loadChatArrivals, saveChatArrivals,
 } from './chat-arrivals.mjs';
 import { loadSabyCookies } from './saby-client.mjs';
+import { syncKpiIfStale } from './kpi-sync.mjs';
 import {
   ensureShifts, findShiftInfo, isShiftActive, loadShiftCache,
 } from './shifts.mjs';
@@ -780,6 +781,21 @@ async function main() {
   }
   if (arrivalsChanged) {
     try { saveChatArrivals(arrivalCache); } catch { /* ignore */ }
+  }
+
+  // KPI FG/CSAT из Saby обновляем не чаще раза в час (и сразу после смены дня,
+  // когда снимок устарел) — чтобы МПСП фиксировал закрытый день с актуальными
+  // оценками, но не ходил на KPI-страницу каждую минуту.
+  progress({ step: 'KPI: проверка FG и CSAT…', done: 3, total: 5 });
+  try {
+    const kpiResult = await syncKpiIfStale({ cookies, maxAgeMs: 60 * 60 * 1000 });
+    if (kpiResult.refreshed) {
+      log(`KPI FG/CSAT обновлены: снимок от ${kpiResult.snapshot?.fetchedAt || '—'}`);
+    } else if (kpiResult.error) {
+      log(`KPI FG/CSAT не обновлены: ${kpiResult.error} (используется предыдущий снимок)`);
+    }
+  } catch (err) {
+    log(`KPI FG/CSAT: ${errorText(err)} (используется предыдущий снимок)`);
   }
 
   progress({ step: 'Чаты: пересборка датасета…', done: 4, total: 5 });
