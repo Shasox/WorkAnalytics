@@ -6863,8 +6863,11 @@ h1, h2, h3, p {
 .mpsp-widget {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 11px 12px 10px;
+  /* Высота карточки показателя уменьшена ровно на 10px относительно прежней
+     (11→8 сверху, 10→6 снизу, gap 7→6); карточка с диаграммой в сетке
+     растягивается на итоговую высоту столбца показателей. */
+  gap: 6px;
+  padding: 8px 12px 6px;
   border-radius: 13px;
   border: 1px solid var(--border);
   background: linear-gradient(180deg, rgba(16, 24, 48, 0.76), rgba(9, 15, 32, 0.62));
