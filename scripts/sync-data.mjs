@@ -115,6 +115,61 @@ function timingMomentForOverlap(t) {
  *    сохраняются, а из импорта добавляются только чаты из «дырок» дня
  *    (время вне полос покрытия живых снимков), которых ещё нет в живых данных.
  */
+function isPrintedImportSnapshot(snap) {
+  return Array.isArray(snap?.operators)
+    && snap.operators.some((op) => Array.isArray(op?.closedChats));
+}
+
+/**
+ * Объединение снимков печатной формы за одну линию и день из нескольких
+ * файлов (Saby режет большой экспорт на части по ~10 000 строк, и граничные
+ * дни могут попасть в два файла). Чаты объединяются по UUID/ID без двойного
+ * счёта; при повторе того же чата поля берутся из более нового файла.
+ * Для не-печатных форматов сохраняется прежнее поведение — побеждает новый.
+ */
+export function mergeImportedSnapshots(prev, next) {
+  if (!prev) return next;
+  if (!isPrintedImportSnapshot(prev) || !isPrintedImportSnapshot(next)) return next;
+  const operators = new Map();
+  const addOperator = (op, isNewest) => {
+    const key = String(op?.uuid || op?.op || '').toLowerCase() || `op:${operators.size}`;
+    let entry = operators.get(key);
+    if (!entry) {
+      entry = { meta: { ...op }, chats: new Map() };
+      operators.set(key, entry);
+    } else if (isNewest) {
+      entry.meta = { ...entry.meta, ...op };
+    }
+    for (const chat of op?.closedChats || []) {
+      const chatKey = String(chat?.uuid || '').toLowerCase() || `id:${String(chat?.id || '')}`;
+      entry.chats.set(chatKey, chat);
+    }
+  };
+  for (const op of prev.operators || []) addOperator(op, false);
+  for (const op of next.operators || []) addOperator(op, true);
+  const mergedOperators = [...operators.values()].map(({ meta, chats }) => {
+    const closedChats = [...chats.values()];
+    const { closedChats: _oldClosedChats, ...rest } = meta;
+    return { ...rest, c: closedChats.length, closedChats };
+  });
+  const completed = mergedOperators.reduce((sum, row) => sum + (Number(row.c) || 0), 0);
+  return {
+    ...next,
+    operators: mergedOperators,
+    totals: {
+      ...(next.totals || {}),
+      new: 0,
+      unanswered: 0,
+      answered: 0,
+      inProgress: 0,
+      completed,
+      alerts: 0,
+      overdue: 0,
+      flags: 0,
+    },
+  };
+}
+
 export function mergeImportedChatTimings({
   liveTimings = [],
   importedTimings = [],
@@ -629,7 +684,10 @@ function loadChats() {
             if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(snap.ts || ''))) continue;
             if (!Array.isArray(snap.operators)) continue;
             const source = snap.source === 'upload' || data?.formType === 'printedChatList' ? 'upload' : 'live';
-            importedByKey.set(`${lineKeyOfSnapshot(snap)}|${snap.ts}`, { ...snap, source });
+            const key = `${lineKeyOfSnapshot(snap)}|${snap.ts}`;
+            const prepared = { ...snap, source };
+            const prev = importedByKey.get(key);
+            importedByKey.set(key, prev ? mergeImportedSnapshots(prev, prepared) : prepared);
           }
           if (data?.chatTimingsByLine && typeof data.chatTimingsByLine === 'object') {
             for (const [rawLineKey, list] of Object.entries(data.chatTimingsByLine)) {

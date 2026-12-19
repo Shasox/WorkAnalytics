@@ -3180,7 +3180,8 @@ h1, h2, h3, p {
 /* Компактные KPI-карточки в сетке из 6 виджетов (добавлен «Возобновлённые») */
 .chat-kpi-grid .stat-card {
   gap: 2px;
-  padding: 5px 14px 5px;
+  /* на 10px ниже предыдущей высоты: было 5px / 5px по вертикали */
+  padding: 0 14px;
 }
 
 .chat-kpi-grid .stat-icon {
