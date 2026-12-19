@@ -9760,46 +9760,6 @@ h1, h2, h3, p {
 
 /* ---------------- Последний открытый чат и существующие проработки ---------------- */
 
-.chat-last-open-tag {
-  display: inline-flex;
-  align-items: center;
-  margin-left: 6px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  border: 1px solid rgba(52, 211, 153, 0.35);
-  background: rgba(52, 211, 153, 0.14);
-  color: #86efac;
-  font-size: 9.5px;
-  font-weight: 650;
-  line-height: 1.35;
-  letter-spacing: 0;
-  white-space: nowrap;
-  vertical-align: middle;
-}
-
-.chat-last-open-mark {
-  display: inline-block;
-  margin-left: 3px;
-  color: #fde68a;
-  font-size: 10px;
-  line-height: 1;
-  text-decoration: none;
-}
-
-.last-opened-row-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 999px;
-  border: 1px solid rgba(250, 204, 21, 0.28);
-  background: rgba(250, 204, 21, 0.12);
-  color: #fde68a;
-  font-size: 9.5px;
-  font-weight: 650;
-  line-height: 1.35;
-  white-space: nowrap;
-}
-
 a.is-last-opened-chat,
 .chat-id-link.is-last-opened-chat {
   border-color: rgba(250, 204, 21, 0.55) !important;
@@ -9834,4 +9794,140 @@ a.is-last-opened-chat,
   border-color: rgba(52, 211, 153, 0.55);
   background: rgba(52, 211, 153, 0.2);
   color: #ecfdf5;
+}
+
+/* ---------------- МПСП: группировка низких оценок CSAT под катом ---------------- */
+
+.mpsp-csat-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.mpsp-csat-group {
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 12px;
+  background: rgba(148, 163, 184, 0.045);
+  overflow: hidden;
+}
+
+.mpsp-csat-group-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 10px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.mpsp-csat-group-summary::-webkit-details-marker {
+  display: none;
+}
+
+.mpsp-csat-group-summary::before {
+  content: '▸';
+  display: inline-block;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1;
+  transition: transform 0.16s ease;
+}
+
+.mpsp-csat-group[open] .mpsp-csat-group-summary::before {
+  transform: rotate(90deg);
+}
+
+.mpsp-csat-group-summary:hover {
+  background: rgba(148, 163, 184, 0.055);
+}
+
+.mpsp-csat-group-rating {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 113, 133, 0.26);
+  background: rgba(251, 113, 133, 0.12);
+  color: #fda4af;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.mpsp-csat-group-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mpsp-csat-group-work {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  background: rgba(52, 211, 153, 0.12);
+  color: #a7f3d0;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.mpsp-csat-group-body {
+  padding: 2px 8px 8px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.14);
+}
+
+.mpsp-csat-negative-list {
+  margin-top: 8px;
+}
+
+/* ---------------- Сводка: компактный виджет «Чаты» ---------------- */
+
+.chat-banner {
+  gap: 8px;
+  padding-top: 13px;
+  padding-bottom: 13px;
+}
+
+.chat-banner-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.chat-banner-row .chat-banner-tiles {
+  flex: 1 1 auto;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  min-width: 0;
+}
+
+.chat-banner-row .chat-tile {
+  padding: 9px 12px;
+}
+
+.chat-banner-open {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .chat-banner-row {
+    flex-wrap: wrap;
+  }
+
+  .chat-banner-row .chat-banner-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex-basis: 100%;
+  }
+
+  .chat-banner-open {
+    margin-left: auto;
+  }
 }

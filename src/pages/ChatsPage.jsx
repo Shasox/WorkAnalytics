@@ -2627,7 +2627,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                                 </Badge>
                               ) : null}
                               {Number(timing?.autoReplyCount) > 0 ? <AutoReplyBadge timing={timing} /> : null}
-                              {isLastOpened ? <span className="last-opened-row-tag">открыт последним</span> : null}
                             </div>
                           </td>
                           <td>
@@ -2870,7 +2869,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                                   href={`https://online.saby.ru/consultations/${uuid}`}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  mark="compact"
                                   title={`Открыть чат #${id} в Saby`}
                                 >
                                   #{id}
@@ -3196,7 +3194,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                             {t.resumed ? <Badge tone="orange" dot>Возобновлён</Badge> : null}
                             {t.noReply ? <Badge tone="red" dot>Не ответил</Badge> : null}
                             <AutoReplyBadge timing={t} />
-                            {isLastOpened ? <span className="last-opened-row-tag">открыт последним</span> : null}
                           </div>
                           {Number(t.sessionsTotal) > 1 || Number(t.segment) > 1 ? (
                             <div className="detail-session-note">

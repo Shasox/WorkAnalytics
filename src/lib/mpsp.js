@@ -458,14 +458,19 @@ export function buildMpspDetailRows(dayScopes = []) {
         problemChats: entry.problemChats,
       };
     })
-    // Сначала сотрудники, у которых проблемных показателей МПСП больше;
-    // внутри группы — по величине снижения итога и вкладу.
-    .sort((a, b) => (
-      b.problemCount - a.problemCount
-      || b.loss - a.loss
-      || b.earned - a.earned
-      || String(a.name).localeCompare(String(b.name), 'ru')
-    ));
+    // Сначала сотрудники, у которых есть снижение итога (по величине снижения),
+    // затем остальные — по числу проблемных показателей и вкладу.
+    .sort((a, b) => {
+      const aFailed = a.loss > 0.0005 ? 1 : 0;
+      const bFailed = b.loss > 0.0005 ? 1 : 0;
+      return (
+        bFailed - aFailed
+        || b.loss - a.loss
+        || b.problemCount - a.problemCount
+        || b.earned - a.earned
+        || String(a.name).localeCompare(String(b.name), 'ru')
+      );
+    });
 
   const negativeRows = rows.filter((row) => row.loss > 0.0005);
   const totalLoss = negativeRows.reduce((sum, row) => sum + row.loss, 0);

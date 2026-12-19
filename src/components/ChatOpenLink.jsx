@@ -1,14 +1,13 @@
 import { isSameChatTarget, useLastOpenedChat } from '../lib/chatOpenTracker';
 
 /**
- * Ссылка на чат Saby с пометкой «открыт последним».
- * compact — короткая звёздочка для плотных таблиц/чипов, иначе текстовая плашка.
+ * Ссылка на чат Saby: последний открытый чат выделяется классом
+ * `is-last-opened-chat` (без текстовых тегов и звёздочек).
  */
 export default function ChatOpenLink({
   href,
   children,
   className = '',
-  mark = 'text',
   title,
   ...rest
 }) {
@@ -17,21 +16,12 @@ export default function ChatOpenLink({
   const mergedTitle = isLast
     ? `${title ? `${title} · ` : ''}Открыт последним`
     : title;
-  const classes = [
-    className,
-    isLast ? 'is-last-opened-chat' : '',
-    mark === 'compact' ? 'chat-open-link-compact' : '',
-  ].filter(Boolean).join(' ');
+  const classes = [className, isLast ? 'is-last-opened-chat' : '']
+    .filter(Boolean)
+    .join(' ');
   return (
     <a href={href} className={classes} title={mergedTitle} {...rest}>
       {children}
-      {isLast ? (
-        mark === 'compact' ? (
-          <span className="chat-last-open-mark" aria-label="Открыт последним" title="Открыт последним">★</span>
-        ) : (
-          <span className="chat-last-open-tag">открыт последним</span>
-        )
-      ) : null}
     </a>
   );
 }

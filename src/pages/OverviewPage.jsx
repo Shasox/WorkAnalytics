@@ -30,7 +30,7 @@ import {
 } from '../lib/constants';
 import { buildPeriodTrend, useViolationSummary } from '../lib/analytics';
 import {
-  fmtDate, fmtDateTime, fmtDuration, fmtNum, fmtRange, pct,
+  fmtDate, fmtDuration, fmtNum, fmtRange, pct,
 } from '../lib/format';
 import { usePersistentState } from '../lib/persistentState';
 import { averageMpspScopes, buildMpspDetailRows } from '../lib/mpsp';
@@ -84,7 +84,7 @@ const MPSP_CHIP_TITLES = {
   iteration: 'Итерации',
   reaction: 'Реакции',
   resumed: 'Реопены',
-  iterations: 'Итераций',
+  iterations: 'Сообщений',
   escalation: 'Эскалация 2л',
   fg: 'FG',
   csat: 'Оценка',
@@ -96,11 +96,18 @@ const MPSP_FILTER_TITLES = {
   iteration: 'Итерации',
   reaction: 'Реакции',
   resumed: 'Возобновлённые',
-  iterations: 'Количество итераций',
+  iterations: 'Сообщений',
   escalation: 'Эскалация 2л',
   fg: 'FG',
   csat: 'Оценка',
 };
+
+// В детализации МПСП показатель количества итераций называется «Сообщений»
+// (ключ и расчёт в снимках остаются прежними — iterations).
+function displayMpspIndicatorTitle(key, fallback = '') {
+  if (key === 'iterations') return 'Количество сообщений';
+  return fallback || key || '';
+}
 
 /** Ссылка на KPI-раздел Saby с месяцем из фильтра «Период» (YYYY-MM → YY.MM). */
 function buildKpiMonthUrl(baseUrl, periodKey) {
@@ -135,7 +142,7 @@ function problemChatMetric(key, chat, targetLabel = '') {
     case 'solution': return `Время решения: ${fmtDuration(chat?.solutionSec)}${target}`;
     case 'iteration': return `Время итерации: ${fmtDuration(chat?.iterationSec)}${target}`;
     case 'reaction': return `Время реакции: ${fmtDuration(chat?.reactionSec)}${target}`;
-    case 'iterations': return `Количество итераций: ${chat?.iterationsCount ?? '—'}${target}`;
+    case 'iterations': return `Количество сообщений: ${chat?.iterationsCount ?? '—'}${target}`;
     case 'resumed': return `Чат возобновлялся${target}`;
     case 'escalation': return `Эскалация на 2-ю линию${target}`;
     default: return targetLabel ? `цель ${targetLabel}` : '';
@@ -152,6 +159,16 @@ function chatCountWord(count) {
   return 'чатов';
 }
 
+function dateCountWord(count) {
+  const n = Math.abs(Number(count) || 0);
+  const mod100 = n % 100;
+  const mod10 = n % 10;
+  if (mod100 > 10 && mod100 < 20) return 'дат';
+  if (mod10 === 1) return 'дата';
+  if (mod10 >= 2 && mod10 <= 4) return 'даты';
+  return 'дат';
+}
+
 function problemChatBadge(key, chat) {
   switch (key) {
     case 'solution':
@@ -161,7 +178,7 @@ function problemChatBadge(key, chat) {
     case 'reaction':
       return { text: fmtClock(chat?.reactionSec), title: `Время реакции: ${fmtDuration(chat?.reactionSec)}`, wide: false };
     case 'iterations':
-      return { text: String(chat?.iterationsCount ?? '—'), title: `Количество итераций: ${chat?.iterationsCount ?? '—'}`, wide: false };
+      return { text: String(chat?.iterationsCount ?? '—'), title: `Количество сообщений: ${chat?.iterationsCount ?? '—'}`, wide: false };
     case 'resumed':
       return { text: 'реопен', title: 'Чат возобновлялся (реопен)', wide: true };
     case 'escalation':
@@ -635,7 +652,10 @@ function MpspDrillModal({
   const isChat = !isFg && !isCsat;
   const indicatorKey = drill.kind;
   const chatIndicatorKey = isChat ? drill.kind : null;
-  const chatIndicatorTitle = indicatorDef?.title || indicator?.title || indicatorKey || '';
+  const chatIndicatorTitle = displayMpspIndicatorTitle(
+    indicatorKey,
+    indicatorDef?.title || indicator?.title || indicatorKey || '',
+  );
   const chatIndicatorShort = MPSP_FILTER_TITLES[indicatorKey] || chatIndicatorTitle;
   const chatList = chatIndicatorKey && Array.isArray(row?.problemChats?.[chatIndicatorKey])
     ? row.problemChats[chatIndicatorKey]
@@ -662,7 +682,21 @@ function MpspDrillModal({
   const ratingsAverage = ratingsTotal > 0
     ? ratingCounts.reduce((sum, value, index) => sum + value * (index + 1), 0) / ratingsTotal
     : null;
-  const lowChatsTotal = lowRatings.reduce((sum, item) => sum + (Number(item.count) || 0), 0);
+  const lowRatingGroups = ['1', '2', '3', '4']
+    .map((rating) => {
+      const items = lowRatings
+        .filter((item) => String(item.rating) === rating)
+        .sort((a, b) => (
+          String(b.date || '').localeCompare(String(a.date || ''))
+          || (Number(b.count) || 0) - (Number(a.count) || 0)
+        ));
+      if (!items.length) return null;
+      const chatsCount = items.reduce((sum, item) => sum + (Number(item.count) || 0), 0);
+      const datesCount = new Set(items.map((item) => item.date).filter(Boolean)).size;
+      const hasWork = items.some((item) => Boolean(findExistingWorkForCsatRating(works, item, workMeta)));
+      return { rating, items, chatsCount, datesCount, hasWork };
+    })
+    .filter(Boolean);
   const title = isFg
     ? 'Проблемные аудиты FG'
     : isChat
@@ -804,30 +838,47 @@ function MpspDrillModal({
             ) : null}
             {lowRatings.length || negatives > 0 ? (
               <>
-                <div className="mpsp-drill-caption">
-                  Оценки ниже цели (оценка ≤ 4 при цели CSAT ≥ {fmtMpspKpiValue(csatThreshold)}): чатов — {lowChatsTotal}
-                  {negatives > 0 ? ` · подтверждённых негативов: ${fmtMpspKpiValue(negatives)}` : ''}
-                </div>
-                <div className="mpsp-drill-list">
-                  {lowRatings.map((item, index) => (
-                    <CsatRatingWorkItem
-                      key={`${item.rating}-${item.date}-${index}`}
-                      item={item}
-                      meta={workMeta}
-                      csatThreshold={csatThreshold}
-                      existingWork={findExistingWorkForCsatRating(works, item, workMeta)}
-                      onWorkChanged={handleWorkChanged}
-                    />
-                  ))}
-                  {negatives > 0 ? (
+                {lowRatingGroups.length ? (
+                  <div className="mpsp-csat-groups">
+                    {lowRatingGroups.map((group) => (
+                      <details className="mpsp-csat-group" key={group.rating}>
+                        <summary className="mpsp-csat-group-summary">
+                          <span className="mpsp-csat-group-rating">Оценка «{group.rating}»</span>
+                          <span className="mpsp-csat-group-meta">
+                            {fmtMpspKpiValue(group.chatsCount)} {chatCountWord(group.chatsCount)}
+                            {' · '}
+                            {fmtMpspKpiValue(group.datesCount)} {dateCountWord(group.datesCount)}
+                          </span>
+                          {group.hasWork ? (
+                            <span className="mpsp-csat-group-work">проработка уже есть</span>
+                          ) : null}
+                        </summary>
+                        <div className="mpsp-csat-group-body mpsp-drill-list">
+                          {group.items.map((item, index) => (
+                            <CsatRatingWorkItem
+                              key={`${item.rating}-${item.date}-${index}`}
+                              item={item}
+                              meta={workMeta}
+                              csatThreshold={csatThreshold}
+                              existingWork={findExistingWorkForCsatRating(works, item, workMeta)}
+                              onWorkChanged={handleWorkChanged}
+                            />
+                          ))}
+                        </div>
+                      </details>
+                    ))}
+                  </div>
+                ) : null}
+                {negatives > 0 ? (
+                  <div className="mpsp-drill-list mpsp-csat-negative-list">
                     <CsatNegativeWorkItem
                       meta={workMeta}
                       negatives={negatives}
                       existingWork={findExistingWorkForCsatNegative(works, workMeta)}
                       onWorkChanged={handleWorkChanged}
                     />
-                  ) : null}
-                </div>
+                  </div>
+                ) : null}
               </>
             ) : (
               <div className="mpsp-detail-empty">
@@ -835,11 +886,6 @@ function MpspDrillModal({
                 и подтверждённых негативов в KPI-схеме Saby).
               </div>
             )}
-            <p className="mpsp-drill-note">
-              Ссылки на чаты с оценками 1–4 подгружаются из Saby («Оценки консультаций», тот же
-              список чатов, что открывает отчёт) за даты, где KPI-схема показывает низкие оценки.
-              Регламент CSAT: каждый подтверждённый негатив снижает оценку клиента на 1 балл из 5.
-            </p>
           </>
         )}
       </div>
@@ -911,12 +957,10 @@ export default function OverviewPage({ dataset, onNavigate }) {
   const mpspGroupOption = activeLine.groups.find((group) => group.value === mpspGroupRaw) || null;
   const absenceGroupOption = activeLine.groups.find((group) => group.value === absenceGroupRaw) || null;
   const [mpspPeriod, setMpspPeriod] = usePersistentState('overview.mpspPeriod', null);
-  const [mpspDetailAll, setMpspDetailAll] = useState(false);
   const [mpspDetailIndicator, setMpspDetailIndicator] = useState(null);
   const [mpspDrill, setMpspDrill] = useState(null);
 
   const resetMpspDetailState = () => {
-    setMpspDetailAll(false);
     setMpspDetailIndicator(null);
     setMpspDrill(null);
   };
@@ -987,8 +1031,6 @@ export default function OverviewPage({ dataset, onNavigate }) {
     && chatLineOptions.some((line) => (line.folder || line.key) === activeLine.chatLineKey)
     ? activeLine.chatLineKey
     : null;
-  const activeChatLineMeta = chatLineOptions.find((line) => (line.folder || line.key) === activeChatLineKey) || null;
-  const activeChatLineLabel = activeChatLineMeta?.name || activeLine.label;
   const activeLineData = activeChatLineKey === defaultChatLineKey
     ? dataset.chats
     : (dataset.chats.byLine?.[activeChatLineKey] || { snapshots: [] });
@@ -1074,20 +1116,19 @@ export default function OverviewPage({ dataset, onNavigate }) {
   // вклад/недобор FG и CSAT; дни без данных в среднем не участвуют.
   const mpspDetail = buildMpspDetailRows(mpspDayScopes);
   const mpspDetailRows = mpspDetail.rows;
-  const mpspNegativeRows = mpspDetail.negativeRows;
-  const mpspDetailBase = mpspDetailAll ? mpspDetailRows : mpspNegativeRows;
   const mpspDetailFilterDefs = mpspDetail.indicatorDefs.map((def) => ({
     ...def,
+    title: displayMpspIndicatorTitle(def.key, def.title),
     label: MPSP_FILTER_TITLES[def.key] || def.title,
-    count: mpspDetailBase.filter((row) => (
+    count: mpspDetailRows.filter((row) => (
       row.indicators.some((ind) => ind.key === def.key && ind.problem)
     )).length,
   }));
   const mpspDetailVisible = mpspDetailIndicator
-    ? mpspDetailBase.filter((row) => (
+    ? mpspDetailRows.filter((row) => (
       row.indicators.some((ind) => ind.key === mpspDetailIndicator && ind.problem)
     ))
-    : mpspDetailBase;
+    : mpspDetailRows;
   const mpspDetailFilterDef = mpspDetailIndicator
     ? (mpspDetail.indicatorDefs.find((def) => def.key === mpspDetailIndicator) || null)
     : null;
@@ -1132,10 +1173,10 @@ export default function OverviewPage({ dataset, onNavigate }) {
   const deptData = [...summary.departments].sort((a, b) => b.events - a.events);
 
   const chatTiles = [
-    { key: 'completed', value: chatTotals?.completed, icon: CheckCircle2 },
-    { key: 'inProgress', value: chatTotals?.inProgress, icon: Clock },
     { key: 'new', value: chatTotals?.new, icon: MessageSquare },
+    { key: 'inProgress', value: chatTotals?.inProgress, icon: Clock },
     { key: 'unanswered', value: chatTotals?.unanswered, icon: AlertTriangle },
+    { key: 'completed', value: chatTotals?.completed, icon: CheckCircle2 },
   ];
 
   const absenceTiles = [
@@ -1374,7 +1415,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
                     aria-pressed={!mpspDetailIndicator}
                   >
                     <span>Все показатели</span>
-                    <b>{mpspDetailBase.length}</b>
+                    <b>{mpspDetailRows.length}</b>
                   </button>
                   {mpspDetailFilterDefs.map((def) => (
                     <button
@@ -1392,39 +1433,13 @@ export default function OverviewPage({ dataset, onNavigate }) {
                 </aside>
                 <div className="mpsp-detail-main">
                   <div className="mpsp-detail-head">
-                    {mpspDetailRows.length > 0 ? (
-                      <div
-                        className="mpsp-detail-tabs"
-                        role="tablist"
-                        aria-label="Фильтр сотрудников в детализации МПСП"
-                      >
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={!mpspDetailAll}
-                          className={`mpsp-detail-tab ${!mpspDetailAll ? 'is-active' : ''}`}
-                          onClick={() => setMpspDetailAll(false)}
-                        >
-                          Снизившие итог <b>{mpspNegativeRows.length}</b>
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={mpspDetailAll}
-                          className={`mpsp-detail-tab ${mpspDetailAll ? 'is-active' : ''}`}
-                          onClick={() => setMpspDetailAll(true)}
-                        >
-                          Все сотрудники <b>{mpspDetailRows.length}</b>
-                        </button>
-                      </div>
-                    ) : null}
                     {mpspDetailFilterDef ? (
                       <button
                         type="button"
                         className="mpsp-detail-reset"
                         onClick={() => setMpspDetailIndicator(null)}
                       >
-                        Сбросить фильтр: {mpspDetailFilterDef.title}
+                        Сбросить фильтр: {displayMpspIndicatorTitle(mpspDetailFilterDef.key, mpspDetailFilterDef.title)}
                       </button>
                     ) : null}
                   </div>
@@ -1438,8 +1453,8 @@ export default function OverviewPage({ dataset, onNavigate }) {
                   ) : mpspDetailVisible.length === 0 ? (
                     <div className="mpsp-detail-empty">
                       {mpspDetailIndicator
-                        ? `В выборке нет сотрудников с показателем ниже цели по «${mpspDetailFilterDef?.title || mpspDetailIndicator}».`
-                        : 'Сотрудников, чьи FG или CSAT снизили итог, нет — все заполненные оценки достигают целей.'}
+                        ? `В выборке нет сотрудников с показателем ниже цели по «${displayMpspIndicatorTitle(mpspDetailFilterDef?.key, mpspDetailFilterDef?.title) || mpspDetailIndicator}».`
+                        : 'Нет сотрудников для отображения.'}
                     </div>
                   ) : (
                     <div className="mpsp-detail-list">
@@ -1492,7 +1507,8 @@ export default function OverviewPage({ dataset, onNavigate }) {
                                     : ind.kind === 'csat'
                                       ? 'проблемных чатов CSAT'
                                       : `проблемных чатов по показателю «${MPSP_FILTER_TITLES[ind.kind] || ind.title}»`;
-                                  const chipTitle = `${ind.title}: ${ind.valueText} · ${ind.detailLabel}`
+                                  const indTitle = displayMpspIndicatorTitle(ind.key, ind.title);
+                                  const chipTitle = `${indTitle}: ${ind.valueText} · ${ind.detailLabel}`
                                     + (ind.clickable
                                       ? ` · нажмите, чтобы открыть ${drillPhrase}`
                                       : '');
@@ -1508,7 +1524,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
                                           employeeId: row.id,
                                           employeeName: row.name,
                                         })}
-                                        aria-label={`${row.name}: ${ind.title} ${ind.valueText}. Открыть список ${drillListPhrase}`}
+                                        aria-label={`${row.name}: ${indTitle} ${ind.valueText}. Открыть список ${drillListPhrase}`}
                                       >
                                         <span className="mpsp-detail-chip-title">{chipLabel}</span>
                                         <b>{ind.valueText}</b>
@@ -1542,41 +1558,35 @@ export default function OverviewPage({ dataset, onNavigate }) {
 
       {activeChatLineKey ? (
         <Card className="chat-banner">
-          <div className="chat-banner-head">
-            <div>
-              <div className="chat-banner-title">
-                <span className="chat-banner-icon">
-                  <MessageSquare size={16} />
-                </span>
-                Чаты
-              </div>
-              <div className="chat-banner-sub">
-                {activeChatLineLabel} · Последний срез: {latestSnap ? fmtDateTime(latestSnap.ts.replace(' ', 'T')) : 'нет данных'}
-                {latestSnap ? ` · ${latestSnap.rows.length} операторов в срезе` : ''}
-              </div>
+          <div className="chat-banner-title">
+            <span className="chat-banner-icon">
+              <MessageSquare size={16} />
+            </span>
+            Чаты
+          </div>
+          <div className="chat-banner-row">
+            <div className="chat-banner-tiles">
+              {chatTiles.map(({ key, value, icon: Icon }) => (
+                <div className="chat-tile" key={key}>
+                  <span
+                    className="chat-tile-icon"
+                    style={{
+                      color: CHAT_METRICS[key].color,
+                      background: `${CHAT_METRICS[key].color}1f`,
+                    }}
+                  >
+                    <Icon size={16} />
+                  </span>
+                  <div>
+                    <div className="chat-tile-value">{value != null ? fmtNum(value) : '—'}</div>
+                    <div className="chat-tile-label">{CHAT_METRICS[key].label}</div>
+                  </div>
+                </div>
+              ))}
             </div>
-            <button type="button" className="btn-primary" onClick={() => onNavigate('chats')}>
+            <button type="button" className="btn-primary chat-banner-open" onClick={() => onNavigate('chats')}>
               Открыть раздел <ArrowRight size={14} />
             </button>
-          </div>
-          <div className="chat-banner-tiles">
-            {chatTiles.map(({ key, value, icon: Icon }) => (
-              <div className="chat-tile" key={key}>
-                <span
-                  className="chat-tile-icon"
-                  style={{
-                    color: CHAT_METRICS[key].color,
-                    background: `${CHAT_METRICS[key].color}1f`,
-                  }}
-                >
-                  <Icon size={16} />
-                </span>
-                <div>
-                  <div className="chat-tile-value">{value != null ? fmtNum(value) : '—'}</div>
-                  <div className="chat-tile-label">{CHAT_METRICS[key].label}</div>
-                </div>
-              </div>
-            ))}
           </div>
         </Card>
       ) : null}

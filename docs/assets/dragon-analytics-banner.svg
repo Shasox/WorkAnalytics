@@ -1,0 +1,238 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 420" width="1500" height="420" role="img" aria-label="ГестAPPо — аналитика техподдержки Saby: дракоша-аналитик и панели с метриками">
+  <defs>
+    <linearGradient id="bannerBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1226"/>
+      <stop offset="48%" stop-color="#111d42"/>
+      <stop offset="100%" stop-color="#1b1745"/>
+    </linearGradient>
+    <radialGradient id="bannerGlowA" cx="18%" cy="20%" r="55%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity=".32"/>
+      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bannerGlowB" cx="82%" cy="10%" r="55%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity=".26"/>
+      <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cardBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1d2b55" stop-opacity=".92"/>
+      <stop offset="100%" stop-color="#0d152e" stop-opacity=".92"/>
+    </linearGradient>
+    <linearGradient id="lineChart" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="55%" stop-color="#a78bfa"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="paperCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fbff"/>
+      <stop offset="100%" stop-color="#dbeafe"/>
+    </linearGradient>
+    <defs>
+    <radialGradient id="bg" cx="28%" cy="18%" r="95%">
+      <stop offset="0%" stop-color="#22356b"/>
+      <stop offset="55%" stop-color="#121c3a"/>
+      <stop offset="100%" stop-color="#0a1024"/>
+    </radialGradient>
+    <linearGradient id="dragon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5eead4"/>
+      <stop offset="100%" stop-color="#2dd4bf"/>
+    </linearGradient>
+    <linearGradient id="belly" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ccfbf1"/>
+      <stop offset="100%" stop-color="#99f6e4"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#dbeafe"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  </defs>
+
+  <rect width="1500" height="420" rx="34" fill="url(#bannerBg)"/>
+  <rect width="1500" height="420" rx="34" fill="url(#bannerGlowA)"/>
+  <rect width="1500" height="420" rx="34" fill="url(#bannerGlowB)"/>
+  <g opacity=".18" stroke="#94a3b8" stroke-width="1">
+    <path d="M0 70 H1500 M0 140 H1500 M0 210 H1500 M0 280 H1500 M0 350 H1500"/>
+    <path d="M100 0 V420 M250 0 V420 M400 0 V420 M550 0 V420 M700 0 V420 M850 0 V420 M1000 0 V420 M1150 0 V420 M1300 0 V420"/>
+  </g>
+
+  <!-- Левая карточка: МПСП-кольцо -->
+  <g transform="translate(64 64)">
+    <rect width="292" height="292" rx="24" fill="url(#cardBg)" stroke="#3b4f89" stroke-width="2"/>
+    <circle cx="118" cy="132" r="78" fill="none" stroke="#24335f" stroke-width="24"/>
+    <circle cx="118" cy="132" r="78" fill="none" stroke="#34d399" stroke-width="24" stroke-dasharray="170 320" stroke-linecap="round" transform="rotate(-90 118 132)"/>
+    <circle cx="118" cy="132" r="78" fill="none" stroke="#60a5fa" stroke-width="24" stroke-dasharray="110 380" stroke-dashoffset="-178" stroke-linecap="round" transform="rotate(-90 118 132)"/>
+    <circle cx="118" cy="132" r="78" fill="none" stroke="#a78bfa" stroke-width="24" stroke-dasharray="75 415" stroke-dashoffset="-296" stroke-linecap="round" transform="rotate(-90 118 132)"/>
+    <circle cx="118" cy="132" r="78" fill="none" stroke="#fbbf24" stroke-width="24" stroke-dasharray="42 448" stroke-dashoffset="-379" stroke-linecap="round" transform="rotate(-90 118 132)"/>
+    <text x="118" y="132" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="800" fill="#f4f7ff">81,4</text>
+    <text x="118" y="154" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="1.4" fill="#93a4c8">МПСП</text>
+    <rect x="220" y="70" width="48" height="9" rx="4.5" fill="#34d399" opacity=".9"/>
+    <rect x="220" y="92" width="36" height="7" rx="3.5" fill="#60a5fa" opacity=".8"/>
+    <rect x="220" y="110" width="42" height="7" rx="3.5" fill="#a78bfa" opacity=".8"/>
+    <rect x="220" y="128" width="30" height="7" rx="3.5" fill="#fbbf24" opacity=".8"/>
+    <rect x="28" y="238" width="236" height="10" rx="5" fill="#24335f"/>
+    <rect x="28" y="238" width="168" height="10" rx="5" fill="#7c8cff"/>
+    <rect x="28" y="260" width="150" height="7" rx="3.5" fill="#26365f"/>
+    <rect x="28" y="260" width="104" height="7" rx="3.5" fill="#34d399"/>
+  </g>
+
+  <!-- Средняя карточка: динамика чатов -->
+  <g transform="translate(392 44)">
+    <rect width="326" height="196" rx="22" fill="url(#cardBg)" stroke="#3b4f89" stroke-width="2"/>
+    <rect x="24" y="24" width="80" height="9" rx="4.5" fill="#7c8cff" opacity=".85"/>
+    <rect x="24" y="42" width="48" height="6" rx="3" fill="#50618c"/>
+    <path d="M28 142 C 62 130, 78 94, 112 106 C 144 117, 158 66, 192 78 C 224 89, 244 52, 298 62"
+          fill="none" stroke="url(#lineChart)" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="192" cy="78" r="6" fill="#a78bfa" stroke="#fff" stroke-width="2"/>
+    <circle cx="298" cy="62" r="6" fill="#34d399" stroke="#fff" stroke-width="2"/>
+    <g opacity=".55" stroke="#5a6e9f" stroke-width="1.5">
+      <path d="M28 160 H298 M28 120 H298 M28 80 H298"/>
+    </g>
+  </g>
+
+  <!-- Карточка с сообщениями -->
+  <g transform="translate(392 264)">
+    <rect width="326" height="92" rx="20" fill="url(#cardBg)" stroke="#3b4f89" stroke-width="2"/>
+    <rect x="20" y="20" width="54" height="36" rx="12" fill="#2b3b70"/>
+    <path d="M32 48 l0 12 l12 -10 z" fill="#2b3b70"/>
+    <circle cx="47" cy="38" r="3.2" fill="#93c5fd"/><circle cx="35" cy="38" r="3.2" fill="#93c5fd" opacity=".7"/><circle cx="59" cy="38" r="3.2" fill="#93c5fd" opacity=".7"/>
+    <rect x="96" y="22" width="182" height="8" rx="4" fill="#8b9ac2" opacity=".75"/>
+    <rect x="96" y="40" width="128" height="7" rx="3.5" fill="#52648f" opacity=".85"/>
+    <rect x="96" y="58" width="66" height="8" rx="4" fill="#34d399" opacity=".85"/>
+  </g>
+
+  <!-- Карточка-чеклист -->
+  <g transform="translate(736 54)">
+    <rect width="250" height="250" rx="24" fill="url(#paperCard)" stroke="#bfdbfe" stroke-width="2"/>
+    <rect x="28" y="28" width="116" height="12" rx="6" fill="#6366f1" opacity=".85"/>
+    <rect x="28" y="52" width="68" height="7" rx="3.5" fill="#94a3b8"/>
+    <g>
+      <circle cx="42" cy="96" r="12" fill="#22c55e"/><path d="M36.5 96 l4 4 l7.5 -8" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="66" y="88" width="118" height="8" rx="4" fill="#64748b" opacity=".7"/>
+      <rect x="66" y="102" width="76" height="6" rx="3" fill="#94a3b8" opacity=".7"/>
+    </g>
+    <g>
+      <circle cx="42" cy="140" r="12" fill="#22c55e"/><path d="M36.5 140 l4 4 l7.5 -8" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="66" y="132" width="102" height="8" rx="4" fill="#64748b" opacity=".7"/>
+      <rect x="66" y="146" width="58" height="6" rx="3" fill="#94a3b8" opacity=".7"/>
+    </g>
+    <g>
+      <circle cx="42" cy="184" r="12" fill="#f59e0b"/><path d="M42 178 v8 M42 190 v1" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+      <rect x="66" y="176" width="112" height="8" rx="4" fill="#64748b" opacity=".7"/>
+      <rect x="66" y="190" width="86" height="6" rx="3" fill="#94a3b8" opacity=".7"/>
+    </g>
+    <rect x="28" y="216" width="192" height="10" rx="5" fill="#dbeafe"/>
+    <rect x="28" y="216" width="142" height="10" rx="5" fill="#6366f1"/>
+  </g>
+
+  <!-- Дракоша-аналитик -->
+  <g transform="translate(1082 6) scale(0.97)">
+    <rect width="420" height="420" rx="38" fill="url(#bg)"/>
+    
+  <circle cx="72" cy="70" r="3" fill="#93c5fd" opacity=".45"/>
+  <circle cx="340" cy="88" r="2.5" fill="#c4b5fd" opacity=".55"/>
+  <circle cx="366" cy="196" r="3" fill="#5eead4" opacity=".35"/>
+  <circle cx="52" cy="214" r="2" fill="#fbbf24" opacity=".55"/>
+  <path d="M332 38 l4 10 l10 4 l-10 4 l-4 10 l-4 -10 l-10 -4 l10 -4 z" fill="#fde68a" opacity=".75"/>
+  <path d="M76 132 l3 7 l7 3 l-7 3 l-3 7 l-3 -7 l-7 -3 l7 -3 z" fill="#93c5fd" opacity=".55"/>
+
+  <ellipse cx="210" cy="384" rx="126" ry="15" fill="#050914" opacity=".55"/>
+
+  <!-- Хвост -->
+  <path d="M302 334 C 362 326, 394 282, 378 244 C 369 223, 344 224, 346 245 C 348 263, 362 268, 356 286 C 349 306, 326 310, 296 316 Z"
+        fill="#2dd4bf" stroke="#0f766e" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M372 230 l14 -8 l-2 16 z" fill="#fbbf24" stroke="#b45309" stroke-width="3" stroke-linejoin="round"/>
+
+  <!-- Тело -->
+  <ellipse cx="210" cy="296" rx="92" ry="88" fill="url(#dragon)" stroke="#0f766e" stroke-width="5"/>
+  <ellipse cx="210" cy="320" rx="55" ry="55" fill="url(#belly)" opacity=".9"/>
+
+  <!-- Руки -->
+  <path d="M128 264 C 92 270, 82 306, 112 326 C 126 335, 142 330, 148 318"
+        fill="#2dd4bf" stroke="#0f766e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M292 266 C 324 270, 336 294, 324 316"
+        fill="#2dd4bf" stroke="#0f766e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Лист бумаги с графиком и чек-листом -->
+  <g transform="rotate(-5 210 306)">
+    <rect x="136" y="248" width="148" height="120" rx="13" fill="#0b1226" opacity=".35" transform="translate(4 6)"/>
+    <rect x="136" y="248" width="148" height="120" rx="13" fill="url(#paper)" stroke="#bfdbfe" stroke-width="3"/>
+    <rect x="154" y="264" width="58" height="8" rx="4" fill="#6366f1" opacity=".85"/>
+    <rect x="154" y="279" width="36" height="5" rx="2.5" fill="#94a3b8"/>
+
+    <rect x="154" y="318" width="13" height="26" rx="3" fill="#34d399"/>
+    <rect x="173" y="306" width="13" height="38" rx="3" fill="#60a5fa"/>
+    <rect x="192" y="296" width="13" height="48" rx="3" fill="#a78bfa"/>
+    <path d="M211 342 L242 320 L262 328" fill="none" stroke="#f59e0b" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="242" cy="320" r="4" fill="#f59e0b"/>
+
+    <circle cx="245" cy="273" r="7.5" fill="#22c55e"/>
+    <path d="M241.5 273 l2.6 2.6 l4.5 -5.2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="259" y="270" width="17" height="5" rx="2.5" fill="#94a3b8"/>
+    <circle cx="245" cy="292" r="7.5" fill="#22c55e"/>
+    <path d="M241.5 292 l2.6 2.6 l4.5 -5.2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="259" y="289" width="17" height="5" rx="2.5" fill="#94a3b8"/>
+  </g>
+
+  <!-- Лапки на листе -->
+  <circle cx="129" cy="299" r="17" fill="#2dd4bf" stroke="#0f766e" stroke-width="4.5"/>
+  <path d="M123 304 q6 5 12 0" fill="none" stroke="#0f766e" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="292" cy="300" r="17" fill="#2dd4bf" stroke="#0f766e" stroke-width="4.5"/>
+  <path d="M286 305 q6 5 12 0" fill="none" stroke="#0f766e" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- Рожки -->
+  <path d="M138 102 C 124 57, 150 42, 172 79 Z" fill="#fbbf24" stroke="#b45309" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M282 102 C 296 57, 270 42, 248 79 Z" fill="#fbbf24" stroke="#b45309" stroke-width="4.5" stroke-linejoin="round"/>
+
+  <!-- Голова -->
+  <ellipse cx="210" cy="170" rx="108" ry="92" fill="url(#dragon)" stroke="#0f766e" stroke-width="5"/>
+
+  <!-- Уши-плавники -->
+  <path d="M114 148 C 84 130, 70 142, 86 164 C 95 176, 108 176, 118 170 Z" fill="#2dd4bf" stroke="#0f766e" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M306 148 C 336 130, 350 142, 334 164 C 325 176, 312 176, 302 170 Z" fill="#2dd4bf" stroke="#0f766e" stroke-width="4.5" stroke-linejoin="round"/>
+
+  <!-- Мордочка -->
+  <ellipse cx="210" cy="205" rx="63" ry="38" fill="#ccfbf1" stroke="#0f766e" stroke-width="4"/>
+  <ellipse cx="188" cy="196" rx="5" ry="7" fill="#0f766e"/>
+  <ellipse cx="232" cy="196" rx="5" ry="7" fill="#0f766e"/>
+  <ellipse cx="210" cy="190" rx="6" ry="4" fill="#0f766e" opacity=".75"/>
+  <path d="M182 214 Q210 235 238 214" fill="none" stroke="#0f766e" stroke-width="4" stroke-linecap="round"/>
+  <path d="M198 226 Q210 232 222 226" fill="none" stroke="#5eead4" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- Щёчки -->
+  <ellipse cx="138" cy="198" rx="12" ry="6" fill="#fb7185" opacity=".38"/>
+  <ellipse cx="282" cy="198" rx="12" ry="6" fill="#fb7185" opacity=".38"/>
+
+  <!-- Очки -->
+  <circle cx="171" cy="158" r="40" fill="#e0f2fe" fill-opacity=".16" stroke="#fbbf24" stroke-width="5.5"/>
+  <circle cx="249" cy="158" r="40" fill="#e0f2fe" fill-opacity=".16" stroke="#fbbf24" stroke-width="5.5"/>
+  <path d="M211 155 H209" stroke="#fbbf24" stroke-width="5.5" stroke-linecap="round"/>
+  <path d="M131 153 L113 144" stroke="#fbbf24" stroke-width="5.5" stroke-linecap="round"/>
+  <path d="M289 153 L307 144" stroke="#fbbf24" stroke-width="5.5" stroke-linecap="round"/>
+  <path d="M146 140 C 155 130, 172 129, 183 137" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".55"/>
+  <path d="M224 140 C 233 130, 250 129, 261 137" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".55"/>
+
+  <!-- Глаза -->
+  <ellipse cx="171" cy="160" rx="11" ry="15" fill="#0f172a"/>
+  <circle cx="175" cy="154" r="4.5" fill="#fff"/>
+  <circle cx="167" cy="166" r="2" fill="#93c5fd"/>
+  <ellipse cx="249" cy="160" rx="11" ry="15" fill="#0f172a"/>
+  <circle cx="253" cy="154" r="4.5" fill="#fff"/>
+  <circle cx="245" cy="166" r="2" fill="#93c5fd"/>
+
+  <!-- Брови -->
+  <path d="M150 118 Q171 109 191 120" fill="none" stroke="#0f766e" stroke-width="4" stroke-linecap="round"/>
+  <path d="M229 120 Q249 109 270 118" fill="none" stroke="#0f766e" stroke-width="4" stroke-linecap="round"/>
+
+  <!-- Галстук-бабочка -->
+  <path d="M182 238 L210 250 L182 262 Z" fill="#818cf8" stroke="#4338ca" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M238 238 L210 250 L238 262 Z" fill="#818cf8" stroke="#4338ca" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="210" cy="250" r="6" fill="#c7d2fe" stroke="#4338ca" stroke-width="3"/>
+  </g>
+</svg>
