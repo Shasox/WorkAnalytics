@@ -506,11 +506,22 @@ function buildEnrichedPrintedTiming(p, enrich, operatorUuid) {
     solutionEndMs = safeTakenMs;
     solutionSec = safeTakenMs != null ? 0 : null;
   }
+  const clientMessageTimes = events
+    .filter((ev) => (
+      ev.type === 'message'
+      && !ev.robot
+      && !isOperatorMessage(ev)
+      && Number.isFinite(Number(ev.atMs))
+      && (safeTakenMs == null || ev.atMs >= safeTakenMs - 1000)
+      && (endMs == null || ev.atMs <= endMs + 1500)
+    ))
+    .map((ev) => Number(ev.atMs));
   const autoReplyEvents = events.filter((ev) => (
     ev.type === 'auto_reply'
     && Number.isFinite(Number(ev.atMs))
     && (safeTakenMs == null || ev.atMs >= safeTakenMs - 1000)
     && (endMs == null || ev.atMs <= endMs + 1500)
+    && clientMessageTimes.some((t) => t > Number(ev.atMs))
   ));
   const autoReplyCount = autoReplyEvents.length;
   const allReopens = events.filter((ev) => ev.type === 'reopen');

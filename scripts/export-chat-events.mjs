@@ -19,6 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import XLSX from 'xlsx';
 import { fetchChatRawEvents } from './chats-client.mjs';
+import { classifyAutoReplyNotification } from './chat-arrivals.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(__filename), '..');
@@ -304,6 +305,14 @@ export function buildExportData(result, uuid, sourceUrl = '') {
     const place = String(theme.personPlaceName || '').trim();
     const robot = Boolean(theme.personIsRobot);
     const text = richContentToPlain(theme.text);
+    const autoReplyText = serviceType === 'auto_reply'
+      ? richContentToPlain(
+        obj.serviceMessage ?? obj.serviceMessageBySender ?? obj.serviceMessageByOtherParticipants ?? '',
+      )
+      : '';
+    const autoReplyKind = serviceType === 'auto_reply'
+      ? classifyAutoReplyNotification({ text: autoReplyText, keys })
+      : '';
     const files = extractFiles(theme);
     const last = obj.last_msg_object && typeof obj.last_msg_object === 'object' ? obj.last_msg_object : null;
     const lastKeys = last?.serviceMessageKeys || last?.serviceMessageByOtherParticipantsKeys || {};
@@ -319,6 +328,12 @@ export function buildExportData(result, uuid, sourceUrl = '') {
     if (serviceType) {
       typeLabel = SERVICE_LABELS[serviceType] || `Служебное: ${serviceType}`;
       details.push(`serviceType: ${serviceType}`);
+      if (serviceType === 'auto_reply') {
+        details.push(autoReplyKind === 'load'
+          ? 'Вид: уведомление о нагрузке (относится к ответу оператора)'
+          : 'Вид: ожидание ответа клиента');
+        if (autoReplyText) details.push(`Текст: ${autoReplyText}`);
+      }
       if (serviceType === 'chatbot_message') {
         role = 'Бот';
         author = author || keys.name || 'Чат-бот';
@@ -372,7 +387,9 @@ export function buildExportData(result, uuid, sourceUrl = '') {
       if (objSummary) details.push(objSummary);
     }
 
-    const eventText = serviceType === 'chatbot_message' ? text : (serviceType ? (text || '') : text);
+    const eventText = serviceType === 'chatbot_message'
+      ? text
+      : (serviceType === 'auto_reply' ? (autoReplyText || text || '') : (serviceType ? (text || '') : text));
     events.push({
       index: 0,
       atMs,
@@ -380,6 +397,7 @@ export function buildExportData(result, uuid, sourceUrl = '') {
       time: fmtTimeMs(atMs, true),
       dateTime: fmtDateTimeMs(atMs),
       serviceType,
+      ...(serviceType === 'auto_reply' ? { autoReplyKind, autoReplyText } : {}),
       typeLabel,
       author: author || '—',
       role,

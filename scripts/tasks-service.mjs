@@ -16,6 +16,7 @@ import {
   writeExportFiles,
 } from './export-chat-events.mjs';
 import { analyzeChatNegativity } from './negativity-analysis.mjs';
+import { filterEffectiveAutoReplyEvents } from './chat-arrivals.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 export const ROOT = path.resolve(path.dirname(__filename), '..');
@@ -304,7 +305,7 @@ export function buildChatTaskItem({
   const firstEvent = data?.events?.[0] || null;
   const clientFromMessages = (data?.participantRows || []).find((p) => p.role === 'Клиент')?.author || '';
   const operatorNames = (data?.operatorSummary || []).map((o) => o.name).filter(Boolean);
-  const autoReplyEvents = (data?.events || []).filter((ev) => ev.serviceType === 'auto_reply');
+  const autoReplyEvents = filterEffectiveAutoReplyEvents(data?.events || []);
   const solutionSec = numOrNull(timing?.solutionSec)
     ?? numOrNull(extra?.solutionSec)
     ?? (includeEvents ? numOrNull(data?.domainStats?.durationSec) : null);

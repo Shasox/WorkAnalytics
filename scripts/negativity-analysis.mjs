@@ -19,6 +19,7 @@ import {
   FORBIDDEN_PHRASES,
   getRegulationScenario,
 } from '../src/lib/negativityRegulations.js';
+import { filterEffectiveAutoReplyEvents } from './chat-arrivals.mjs';
 
 const SIGN_LABELS = Object.fromEntries(NEGATIVE_SIGNS.map((s) => [s.id, s.label]));
 const SIGN_WEIGHTS = {
@@ -665,7 +666,7 @@ export function analyzeChatNegativity({ data, timing = null, lineName = '', sour
   const events = Array.isArray(data?.events) ? data.events : [];
   const clientMessages = events.filter((ev) => ev.role === 'Клиент' && String(ev.text || '').trim());
   const operatorMessages = events.filter((ev) => ev.role === 'Оператор' && String(ev.text || '').trim());
-  const autoReplyEvents = events.filter((ev) => ev.serviceType === 'auto_reply');
+  const autoReplyEvents = filterEffectiveAutoReplyEvents(events);
 
   const { signs, quotes } = detectSigns(clientMessages);
   const signsSet = new Set(signs.map((s) => s.id));
@@ -817,7 +818,7 @@ export function analyzeChatNegativity({ data, timing = null, lineName = '', sour
     firstLineException,
     clientMessagesCount: clientMessages.length,
     operatorMessagesCount: operatorMessages.length,
-    autoReplyCount: autoReplyEvents.length,
+    autoReplyCount: Math.max(Number(timing?.autoReplyCount) || 0, autoReplyEvents.length),
   };
 }
 

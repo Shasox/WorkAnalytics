@@ -15,8 +15,92 @@ import { DATA_DIR, readJsonFile, writeJsonFile } from './history.mjs';
 export const CHAT_ARRIVALS_FILE = path.join(DATA_DIR, 'chat-line-arrivals.json');
 // Версия/лимит выгрузки EventsList: при изменении парсера старые записи кэша
 // перезапрашиваются один раз.
-export const CHAT_TIMELINE_VERSION = 8;
+// v9: сервисные auto_reply различаются по тексту — «Жду вашу обратную связь» /
+// «Жду вашего ответа» (ждём клиента) vs «Спасибо за ожидание…» / «Сейчас чат
+// загружен…» (уведомление о нагрузке, относится к ответу оператора).
+export const CHAT_TIMELINE_VERSION = 9;
 export const CHAT_TIMELINE_LIMIT = 300;
+
+/** Плоский текст из rich-дерева Saby (массивы/объекты/строки). */
+export function richNodePlainText(node) {
+  const parts = [];
+  const walk = (value) => {
+    if (value == null) return;
+    if (typeof value === 'string') { parts.push(value); return; }
+    if (typeof value === 'number' || typeof value === 'boolean') { parts.push(String(value)); return; }
+    if (Array.isArray(value)) { for (const item of value) walk(item); return; }
+    if (typeof value === 'object') {
+      // Узлы-атрибуты rich-текста содержат служебные поля (version/textstyle) —
+      // берём только значения, похожие на текст, либо вложенные узлы.
+      for (const [key, val] of Object.entries(value)) {
+        if (key === 'version' || key === 'textstyle' || key === 'color' || key === 'href') continue;
+        walk(val);
+      }
+    }
+  };
+  walk(node);
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Оставляет только реальные уведомления «Ждали клиента»: тип wait_client
+ * («Жду вашу обратную связь» / «Жду вашего ответа»), после которых в чате был
+ * ответ клиента. Уведомления о нагрузке и «хвостовые» уведомления после
+ * последнего сообщения оператора перед закрытием не учитываются.
+ */
+export function filterEffectiveAutoReplyEvents(events = []) {
+  const list = Array.isArray(events) ? events : [];
+  const hasRoleInfo = list.some((ev) => ev && typeof ev.role === 'string' && ev.role);
+  const clientTimes = list
+    .filter((ev) => (
+      ev
+      && /клиент/i.test(String(ev.role || ''))
+      && String(ev.text || '').trim()
+      && Number.isFinite(Number(ev.atMs))
+    ))
+    .map((ev) => Number(ev.atMs));
+  return list.filter((ev) => {
+    if (!ev) return false;
+    const isAuto = ev.serviceType === 'auto_reply' || ev.type === 'auto_reply';
+    if (!isAuto) return false;
+    if (ev.autoReplyKind === 'load' || ev.type === 'auto_reply_load') return false;
+    if (!ev.autoReplyKind) {
+      const kind = classifyAutoReplyNotification({ text: String(ev.text || ev.autoReplyText || '') });
+      if (kind === 'load') return false;
+    }
+    const atMs = Number(ev.atMs);
+    if (Number.isFinite(atMs) && hasRoleInfo) {
+      return clientTimes.some((t) => t > atMs);
+    }
+    return true;
+  });
+}
+
+/**
+ * Классификация сервисного auto_reply Saby:
+ *   wait_client — «Жду вашу обратную связь.» / «Жду вашего ответа» — Saby
+ *      напоминает клиенту ответить; это ожидание клиента (наш маркер «Ждали
+ *      клиента»).
+ *   load — «Спасибо за ожидание. Время ответа увеличено из-за высокой
+ *      нагрузки!» / «Сейчас чат загружен, и время ответа может быть больше
+ *      обычного. Спасибо за понимание!» — уведомление относится к ответу
+ *      оператора (мы просим клиента подождать), не считается ожиданием клиента.
+ */
+export function classifyAutoReplyNotification({ text = '', keys = null } = {}) {
+  const s = String(text || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+  if (/жду\s+ваш[а-я]*\s+(обратн[а-я]*\s+связ[а-я]*|ответ[а-я]*)/.test(s)
+    || /ждем\s+ваш[а-я]*\s+(обратн[а-я]*\s+связ[а-я]*|ответ[а-я]*)/.test(s)) {
+    return 'wait_client';
+  }
+  if (/спасибо\s+за\s+ожидание|время\s+ответа\s+(увеличено|может\s+быть)|высокой\s+нагрузк|чат\s+загружен|спасибо\s+за\s+понимание/.test(s)) {
+    return 'load';
+  }
+  const k = keys && typeof keys === 'object' ? keys : {};
+  // Уведомления клиенту адресные (есть receiver_uuid), уведомления о нагрузке —
+  // только от отправителя-робота (sender_uuid).
+  if (k.receiver_uuid) return 'wait_client';
+  return 'load';
+}
 
 export function loadChatArrivals() {
   const data = readJsonFile(CHAT_ARRIVALS_FILE, null);
@@ -271,10 +355,22 @@ export function extractChatEventData(result, chatUuid) {
       continue;
     }
     if (st === 'auto_reply') {
-      // Сервисное уведомление клиенту «Жду вашу обратную связь» (Saby отправляет
-      // его автоматически примерно через 15 минут после ответа оператора, если
-      // клиент ещё не ответил). Нужно как пометка к чату/сессии для анализа SLA.
-      events.push({ ...base, type: 'auto_reply' });
+      // Сервисные auto_reply Saby бывают двух видов:
+      //  - «Жду вашу обратную связь» / «Жду вашего ответа» — ждём клиента,
+      //    это маркер «Ждали клиента»;
+      //  - «Спасибо за ожидание. Время ответа увеличено из-за высокой нагрузки!»
+      //    и «Сейчас чат загружен…» — уведомление о нашей загрузке, не ожидание
+      //    клиента (в расчёт маркера не входит).
+      const serviceText = richNodePlainText(
+        obj.serviceMessage ?? obj.serviceMessageBySender ?? obj.serviceMessageByOtherParticipants ?? '',
+      );
+      const autoReplyKind = classifyAutoReplyNotification({ text: serviceText, keys });
+      events.push({
+        ...base,
+        type: autoReplyKind === 'wait_client' ? 'auto_reply' : 'auto_reply_load',
+        autoReplyKind,
+        serviceText,
+      });
       continue;
     }
     if (

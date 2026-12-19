@@ -208,6 +208,10 @@ function buildTimelineSessionEvents({
       autoReplyCount: 0,
       firstAutoReplyMs: null,
       lastAutoReplyMs: null,
+      // Сервисные «Жду вашу обратную связь» копим до ответа клиента: если
+      // уведомление пришло после последнего сообщения оператора и чат закрылся
+      // без ответа клиента, оно не влияло на время чата и не считается.
+      pendingAutoReplies: [],
       endAtMs: null,
       endRaw: null,
       endReason: null,
@@ -255,9 +259,10 @@ function buildTimelineSessionEvents({
     if (ev.type === 'auto_reply') {
       if (!started || !currentSession) continue;
       if (currentSeg) {
-        currentSeg.autoReplyCount = (currentSeg.autoReplyCount || 0) + 1;
-        if (currentSeg.firstAutoReplyMs == null) currentSeg.firstAutoReplyMs = ev.atMs;
-        currentSeg.lastAutoReplyMs = ev.atMs;
+        // Считаем уведомление только если после него в этой же сессии/сегменте
+        // клиент действительно ответил (см. обработку сообщения клиента ниже).
+        if (!Array.isArray(currentSeg.pendingAutoReplies)) currentSeg.pendingAutoReplies = [];
+        currentSeg.pendingAutoReplies.push(ev.atMs);
       }
       continue;
     }
@@ -312,6 +317,16 @@ function buildTimelineSessionEvents({
         // оператора в текущем сегменте до первого ответа клиента после него.
         // Несколько сообщений оператора подряд или несколько сообщений клиента
         // подряд формируют один замер ожидания ответа клиента.
+        if (currentSeg && Array.isArray(currentSeg.pendingAutoReplies) && currentSeg.pendingAutoReplies.length) {
+          // Клиент ответил после сервисных «Жду вашу обратную связь» — только
+          // теперь эти уведомления реально ждали клиента и идут в счётчик.
+          for (const atMs of currentSeg.pendingAutoReplies) {
+            currentSeg.autoReplyCount = (currentSeg.autoReplyCount || 0) + 1;
+            if (currentSeg.firstAutoReplyMs == null) currentSeg.firstAutoReplyMs = atMs;
+            if (currentSeg.lastAutoReplyMs == null || atMs >= currentSeg.lastAutoReplyMs) currentSeg.lastAutoReplyMs = atMs;
+          }
+          currentSeg.pendingAutoReplies = [];
+        }
         if (currentSeg && currentSeg.lastOperatorMsgMs != null && ev.atMs >= currentSeg.lastOperatorMsgMs) {
           currentSeg.clientResponseDurationsSec.push(
             Math.max(0, Math.round((ev.atMs - currentSeg.lastOperatorMsgMs) / 1000)),
