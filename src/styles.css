@@ -6539,6 +6539,12 @@ h1, h2, h3, p {
   min-width: 1040px;
 }
 
+/* Имя оператора в «Детализации по времени» — в одну строку; колонка
+   расширяется за счёт «Клиента» и смещается левее. */
+.time-detail-table .time-detail-operator {
+  white-space: nowrap;
+}
+
 @media (max-width: 900px) {
   .time-detail-search-wrap {
     margin-left: 0;

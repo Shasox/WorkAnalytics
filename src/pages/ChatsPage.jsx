@@ -33,7 +33,6 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  Search,
   Upload,
   Users,
   X,
@@ -283,10 +282,11 @@ function AutoReplyBadge({ timing }) {
   if (count > 1 && timing.autoReplyLastAt) times.push(fmtDateTime(timing.autoReplyLastAt));
   const whenText = times.length ? `: ${times.join(' — ')}` : '';
   const countText = count > 1 ? ` ×${count}` : '';
+  const operatorHint = timing.operatorName ? ` (${timing.operatorName})` : '';
   return (
     <span
       className="auto-reply-mark"
-      title={`В чате есть сервисное уведомление «Жду вашу обратную связь»${whenText}. Saby отправляет его автоматически примерно через 15 минут после ответа оператора, пока клиент не ответил.`}
+      title={`В сессии консультации${operatorHint} есть сервисное уведомление «Жду вашу обратную связь»${whenText}. Saby отправляет его автоматически примерно через 15 минут после ответа оператора, пока клиент не ответил. Счётчик ведётся только по этой сессии сотрудника.`}
     >
       <Badge tone="blue" dot>Ждали клиента{countText}</Badge>
     </span>
@@ -605,7 +605,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const [group, setGroup] = useState('');
   const [selectedEmployees, setSelectedEmployees] = useState([]);
   const [metrics, setMetrics] = useState(DEFAULT_METRICS);
-  const [query, setQuery] = useState('');
   const [topMode, setTopMode] = useState('completed');
   const [handoffKind, setHandoffKind] = useState('all');
   const [detailStatus, setDetailStatus] = useState('closed');
@@ -651,7 +650,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   useEffect(() => {
     setGroup('');
     setSelectedEmployees([]);
-    setQuery('');
     setHandoffKind('all');
     setDetailStatus('closed');
     setTimeFilters({ reaction: '', iteration: '', solution: '' });
@@ -1185,7 +1183,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const operatorRows = useMemo(() => {
     const byKey = new Map(operatorDay.map((e) => [e.key, e]));
     const byName = new Map(operatorDay.map((e) => [e.op, e]));
-    // В «Операторах в срезе» показываем только тех, у кого идёт рабочая смена
+    // В «Операторах онлайн» показываем только тех, у кого идёт рабочая смена
     // (есть активные чаты/счётчики). Закончившие смену сотрудники с одними
     // «Завершёнными» за день остаются в истории/деталях, но не в этом виджете.
     return latestRows.filter(isOperatorActiveInSlice).map((o) => {
@@ -1193,22 +1191,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       return { ...o, stat, groupName: rowGroupOf(o) };
     });
   }, [latestRows, operatorDay, nameToGroup]);
-
-  const filteredOperators = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return operatorRows;
-    return operatorRows.filter((o) => {
-      if (String(o.op || '').toLowerCase().includes(q)) return true;
-      if (String(o.dept || o.groupName || '').toLowerCase().includes(q)) return true;
-      const ids = [
-        ...(o.chats || []),
-        ...((o.chatDetails || []).map((c) => c.id)),
-        ...((o.closedChats || []).map((c) => c.id)),
-        ...((o.stat?.lastChats) || []),
-      ];
-      return ids.some((id) => String(id).includes(q));
-    });
-  }, [operatorRows, query]);
 
   // «Операторы онлайн»: высота списка подстраивается под число строк, но не
   // больше 5 строк — при большем числе операторов список скроллится, а высота
@@ -1244,7 +1226,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       if (ro) ro.disconnect();
       window.removeEventListener('resize', schedule);
     };
-  }, [filteredOperators]);
+  }, [operatorRows]);
 
   const topOperators = useMemo(() => {
     if (topMode === 'workload') {
@@ -2370,9 +2352,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                         ? (item.sessionTimings || []).find((t) => t.key === item.primaryTimingKey) || item.sessionTimings?.[0]
                         : item.sessionTimings?.[0])
                       : findTimingForDetail(item, timingList);
-                    const autoReplyTiming = (item.sessionTimings || timingList)
-                      .find((t) => Number(t.autoReplyCount) > 0)
-                      || (Number(timing?.autoReplyCount) > 0 ? timing : null);
                     const isResumed = Boolean(item.hasResume);
                     const chatKey = String(item.id);
                     const expanded = Boolean(item.hasResume && expandedDetailChats.has(chatKey));
@@ -2408,7 +2387,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                                   </span>
                                 </Badge>
                               ) : null}
-                              {autoReplyTiming ? <AutoReplyBadge timing={autoReplyTiming} /> : null}
+                              {Number(timing?.autoReplyCount) > 0 ? <AutoReplyBadge timing={timing} /> : null}
                             </div>
                           </td>
                           <td>
@@ -2557,19 +2536,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       <Card className="table-card">
         <CardHeader
           title="Операторы онлайн"
-          actions={
-            <div className="search-box">
-              <Search size={15} />
-              <input
-                type="search"
-                placeholder="Оператор, отдел или ID чата…"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                }}
-              />
-            </div>
-          }
         />
         <div className="scope-filters">
           <ScopeSelects
@@ -2582,14 +2548,10 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           />
         </div>
 
-        {filteredOperators.length === 0 ? (
+        {operatorRows.length === 0 ? (
           <EmptyState
-            title={operatorRows.length === 0 ? 'Нет операторов в выборке' : 'Оператор не найден'}
-            text={
-              operatorRows.length === 0
-                ? 'Сотрудники линии «' + lineName + '» сейчас вне рабочей смены или не подходят под выбранные группу/сотрудника.'
-                : 'Попробуйте изменить поисковый запрос.'
-            }
+            title="Нет операторов в выборке"
+            text={'Сотрудники линии «' + lineName + '» сейчас вне рабочей смены или не подходят под выбранные группу/сотрудника.'}
           />
         ) : (
           <div
@@ -2601,7 +2563,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               <thead>
                 <tr>
                   <th>Оператор</th>
-                  <th>Чаты сейчас (ID)</th>
+                  <th>Чаты в работе</th>
                   <th className="num">Новые</th>
                   <th className="num">Неотвеченные</th>
                   <th className="num">Отвеченные</th>
@@ -2612,10 +2574,25 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                 </tr>
               </thead>
               <tbody>
-                {filteredOperators.map((o) => {
+                {operatorRows.map((o) => {
                   const st = o.stat;
                   const chats = Array.isArray(o.chats) ? o.chats : (st.lastChats || []);
                   const shownChats = chats.slice(0, 4);
+                  const chatUuids = new Map();
+                  for (const chat of o.chatDetails || []) {
+                    if (chat?.id != null && chat.uuid) chatUuids.set(String(chat.id), String(chat.uuid));
+                  }
+                  for (const chat of o.closedChats || []) {
+                    if (chat?.id != null && chat.uuid && !chatUuids.has(String(chat.id))) {
+                      chatUuids.set(String(chat.id), String(chat.uuid));
+                    }
+                  }
+                  const uuidForChat = (id) => {
+                    const key = String(id);
+                    if (chatUuids.has(key)) return chatUuids.get(key);
+                    const timing = (timingsById.get(key) || []).find((t) => t.uuid);
+                    return timing?.uuid || null;
+                  };
                   const flow = [];
                   if (st.returns) flow.push({ text: `возвраты ${st.returns}`, cls: 'is-amber' });
                   if (st.transfersOut) flow.push({ text: `передал ${st.transfersOut}`, cls: 'is-violet' });
@@ -2639,9 +2616,23 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                       <td>
                         {shownChats.length ? (
                           <div className="chat-id-list">
-                            {shownChats.map((id) => (
-                              <span key={id} className="chat-id-chip" title={`ID чата ${id}`}>#{id}</span>
-                            ))}
+                            {shownChats.map((id) => {
+                              const uuid = uuidForChat(id);
+                              return uuid ? (
+                                <a
+                                  key={id}
+                                  className="chat-id-chip chat-id-link"
+                                  href={`https://online.saby.ru/consultations/${uuid}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={`Открыть чат #${id} в Saby`}
+                                >
+                                  #{id}
+                                </a>
+                              ) : (
+                                <span key={id} className="chat-id-chip" title={`ID чата ${id}`}>#{id}</span>
+                              );
+                            })}
                             {chats.length > shownChats.length ? (
                               <span className="chat-id-more" title={chats.slice(shownChats.length).map((id) => `#${id}`).join(', ')}>
                                 +{chats.length - shownChats.length}
@@ -2933,7 +2924,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                             ) : null}
                           </div>
                         </td>
-                        <td>
+                        <td className="time-detail-operator">
                           {t.operatorName ? (
                             <div className="handoff-person">
                               <span>{t.operatorName}</span>
