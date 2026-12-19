@@ -129,6 +129,12 @@ function parsePersonName(nameCellHtml) {
   return stripHtml(after.split(/<\/span>/i)[0] || '');
 }
 
+/** Корневое подразделение KPI-схемы (root в состоянии страницы). */
+function parseRootFromHtml(html) {
+  const m = /"root":"(\d+)"/.exec(String(html || ''));
+  return m ? m[1] : null;
+}
+
 function parsePeriodFromHtml(html) {
   const fallbackMonth = mskStamp().day.slice(0, 7);
   const fallback = {
@@ -280,6 +286,7 @@ export function parseKpiEmployeesHtml(html) {
 
   return {
     period: parsePeriodFromHtml(text),
+    rootId: parseRootFromHtml(text),
     employees,
     meta: {
       groupRows: groupRows.length,
@@ -322,6 +329,7 @@ function buildSnapshot(parsed, { url = KPI_PAGE_URL } = {}) {
     source: 'saby-kpi',
     sourceUrl: url,
     schemeId: KPI_SCHEME_ID,
+    rootId: parsed.rootId || null,
     fetchedAt: new Date().toISOString(),
     period: parsed.period,
     employees: parsed.employees,

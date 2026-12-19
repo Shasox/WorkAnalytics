@@ -5,16 +5,20 @@
  *   1. Время решения ............. 30%  цель ≤ 20 мин; доля сессий в цели × 30
  *   2. Время итерации ............ 15%  цель ≤ 5 мин;  доля сессий в цели × 15
  *   3. Время реакции ............. 15%  цель ≤ 1 мин;  доля сессий в цели × 15
- *   4. Возобновлённые чаты .......  5%  цель ≤ 5% от поступивших уникальных чатов
- *                                        за день; при превышении — 5 × (5% / факт)
- *   5. Количество итераций ....... 10%  цель ≤ 3 итерации; доля сессий в цели × 10
- *   6. Оценка качества FG ........ 15%  доля сотрудников с FG > 90 × 15
- *   7. Оценка клиента CSAT ....... 10%  доля сотрудников с CSAT > 4,5 × 10
+ *   4. Возобновлённые чаты ....... 10%  цель ≤ 5% от поступивших уникальных чатов
+ *                                        за день; при превышении — 10 × (5% / факт)
+ *   5. Количество итераций ....... 15%  цель ≤ 3 итерации; доля сессий в цели × 15
+ *   6. Оценка качества FG ........ 10%  доля сотрудников с FG > 90 × 10
+ *   7. Оценка клиента CSAT .......  5%  доля сотрудников с CSAT > 4,5 × 5
  *
  * Чатовые показатели считаются по chatTimings линии за закрытый день (та же
  * логика, что в KPI-карточках раздела «Чаты»: значения reactionSec/iterationSec/
  * solutionSec/iterationsCount и доля попаданий в цель). FG/CSAT берутся из
  * KPI-снимка Saby (scripts/kpi-sync.mjs, схема 4893).
+ *
+ * Снимок закрытого дня хранит расчёт для всей 1-й линии («1л ЭДО») и для каждой
+ * группы реестра сотрудников (чатовые показатели — по операторам группы,
+ * FG/CSAT — по сотрудникам группы в KPI-схеме).
  *
  * Расчёт фиксируется один раз для каждого закрытого дня в
  * data/history/mpsp/<YYYY-MM-DD>.json и дальше не пересчитывается — при
@@ -29,6 +33,9 @@ import {
 
 export const MPSP_HISTORY_DIR = path.join(HISTORY_DIR, 'mpsp');
 export const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
+// Версия схемы снимка: 2 — обновлённые веса и расчёт по группам. Снимки
+// предыдущих версий игнорируются и пересоздаются при следующей сборке.
+export const MPSP_SCHEMA_VERSION = 2;
 
 export const MPSP_INDICATOR_DEFS = [
   {
@@ -64,7 +71,7 @@ export const MPSP_INDICATOR_DEFS = [
   {
     key: 'resumed',
     title: 'Возобновлённые чаты',
-    weight: 5,
+    weight: 10,
     targetLabel: '≤ 5%',
     scoring: 'target_ratio',
     targetPct: 5,
@@ -72,7 +79,7 @@ export const MPSP_INDICATOR_DEFS = [
   {
     key: 'iterations',
     title: 'Количество итераций',
-    weight: 10,
+    weight: 15,
     targetLabel: '≤ 3 итерации',
     scoring: 'share',
     field: 'iterationsCount',
@@ -82,7 +89,7 @@ export const MPSP_INDICATOR_DEFS = [
   {
     key: 'fg',
     title: 'Оценка качества FG',
-    weight: 15,
+    weight: 10,
     targetLabel: '100% (FG > 90)',
     scoring: 'share',
     unit: 'сотрудников',
@@ -90,7 +97,7 @@ export const MPSP_INDICATOR_DEFS = [
   {
     key: 'csat',
     title: 'Оценка клиента CSAT',
-    weight: 10,
+    weight: 5,
     targetLabel: '100% (CSAT > 4,5)',
     scoring: 'share',
     unit: 'сотрудников',
@@ -141,6 +148,66 @@ function addIsoDays(day, delta) {
 function timingDayOf(t) {
   const raw = t?.day || String(t?.closedAt || t?.takenAt || t?.createdAt || '').slice(0, 10);
   return String(raw || '').slice(0, 10);
+}
+
+function normPerson(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+/**
+ * Контекст групп сотрудников: список групп реестра, сопоставление
+ * сотрудник → группа (по ID и ФИО) и корневая группа KPI-схемы.
+ */
+export function buildGroupContext(employeeGroups = [], kpiSnapshot = null) {
+  const groupNames = [];
+  const nameByLower = new Map();
+  const idToGroup = new Map();
+  const nameToGroup = new Map();
+  for (const g of employeeGroups || []) {
+    const name = String(g?.name || '').trim();
+    if (!name) continue;
+    const lower = name.toLowerCase();
+    if (!nameByLower.has(lower)) {
+      nameByLower.set(lower, name);
+      groupNames.push(name);
+    }
+    if (g?.id != null && !idToGroup.has(String(g.id))) idToGroup.set(String(g.id), name);
+    for (const emp of g.employees || []) {
+      if (emp?.id != null && !idToGroup.has(String(emp.id))) idToGroup.set(String(emp.id), name);
+      const nm = normPerson(emp?.name);
+      if (nm && !nameToGroup.has(nm)) nameToGroup.set(nm, name);
+    }
+  }
+  groupNames.sort((a, b) => a.localeCompare(b, 'ru'));
+  const rootId = kpiSnapshot?.rootId ? String(kpiSnapshot.rootId) : '';
+  const rootGroup = rootId ? (idToGroup.get(rootId) || nameByLower.get(rootId.toLowerCase()) || null) : null;
+  return { groupNames, nameByLower, idToGroup, nameToGroup, rootId, rootGroup };
+}
+
+/**
+ * Группа сотрудника из KPI-снимка.
+ * Если корень KPI-схемы — конкретная группа реестра (например, «Группа
+ * Короткевич»), все сотрудники текущей страницы KPI относятся к ней. Если
+ * корень — общий (1-я линия), сопоставляем по реестру: ID, затем ФИО.
+ */
+export function kpiEmployeeGroupOf(employee, ctx) {
+  if (!employee || !ctx) return null;
+  if (ctx.rootGroup) return ctx.rootGroup;
+  const id = employee.id != null ? String(employee.id) : '';
+  if (id && ctx.idToGroup.has(id)) return ctx.idToGroup.get(id);
+  const nm = normPerson(employee.name);
+  if (nm && ctx.nameToGroup.has(nm)) return ctx.nameToGroup.get(nm);
+  return null;
+}
+
+/** Группа чатового тайминга: по ФИО оператора в реестре, затем по operatorDept. */
+export function timingGroupOf(timing, ctx) {
+  if (!timing || !ctx) return null;
+  const nm = normPerson(timing.operatorName);
+  if (nm && ctx.nameToGroup.has(nm)) return ctx.nameToGroup.get(nm);
+  const dept = String(timing.operatorDept || '').trim().toLowerCase();
+  if (dept && ctx.nameByLower.has(dept)) return ctx.nameByLower.get(dept);
+  return null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -232,13 +299,34 @@ function buildShareIndicator(def, stats, labelBuilder) {
   };
 }
 
-/** Собирает массив показателей МПСП и итоговый процент по дню. */
-export function computeMpspIndicators({ day, timings, kpiSnapshot = null }) {
+/**
+ * Собирает массив показателей МПСП и итоговый процент по дню.
+ * group = null — вся 1-я линия («1л ЭДО»); иначе — выбранная группа реестра:
+ * чатовые показатели считаются по таймингам операторов группы, FG/CSAT — по
+ * сотрудникам группы в KPI-снимке.
+ */
+export function computeMpspIndicators({
+  day, timings, kpiSnapshot = null, employeeGroups = [], group = null,
+}) {
   const allTimings = Array.isArray(timings) ? timings : [];
-  const dayTimings = allTimings.filter((t) => timingDayOf(t) === day);
-  const kpiStats = kpiSnapshot && Array.isArray(kpiSnapshot.employees)
-    ? summarizeKpiEmployees(kpiSnapshot.employees)
+  const ctx = buildGroupContext(employeeGroups, kpiSnapshot);
+  const requestedGroup = group != null && String(group).trim() !== '' ? String(group).trim() : null;
+  const scopeGroup = requestedGroup
+    ? (ctx.nameByLower.get(requestedGroup.toLowerCase()) || requestedGroup)
     : null;
+  const scopedTimings = scopeGroup
+    ? allTimings.filter((t) => timingGroupOf(t, ctx) === scopeGroup)
+    : allTimings;
+  const dayTimings = scopedTimings.filter((t) => timingDayOf(t) === day);
+  const allKpiEmployees = kpiSnapshot && Array.isArray(kpiSnapshot.employees)
+    ? kpiSnapshot.employees
+    : null;
+  const scopedKpiEmployees = allKpiEmployees
+    ? (scopeGroup
+      ? allKpiEmployees.filter((e) => kpiEmployeeGroupOf(e, ctx) === scopeGroup)
+      : allKpiEmployees)
+    : [];
+  const kpiStats = allKpiEmployees ? summarizeKpiEmployees(scopedKpiEmployees) : null;
 
   const indicators = MPSP_INDICATOR_DEFS.map((def) => {
     if (def.scoring === 'share' && def.field) {
@@ -252,7 +340,7 @@ export function computeMpspIndicators({ day, timings, kpiSnapshot = null }) {
       const resumedIds = new Set(
         dayTimings.filter((t) => t.resumed).map((t) => String(t.id)).filter(Boolean),
       );
-      const arrivedIds = arrivedChatIdsForDay(allTimings, day);
+      const arrivedIds = arrivedChatIdsForDay(scopedTimings, day);
       const count = arrivedIds.size;
       const met = resumedIds.size;
       const hasData = count > 0;
@@ -313,6 +401,9 @@ export function computeMpspIndicators({ day, timings, kpiSnapshot = null }) {
     totalExact: Math.round(totalExact * 1000) / 1000,
     dayTimings: dayTimings.length,
     kpiStats,
+    kpiEmployees: scopedKpiEmployees,
+    group: scopeGroup,
+    groupContext: ctx,
   };
 }
 
@@ -320,15 +411,18 @@ export function computeMpspIndicators({ day, timings, kpiSnapshot = null }) {
 /*  Снимки закрытых дней                                                */
 /* ------------------------------------------------------------------ */
 
-function kpiMetaFromSnapshot(kpiSnapshot) {
+function kpiMetaFromSnapshot(kpiSnapshot, employees = null, rootGroup = null) {
   if (!kpiSnapshot || !Array.isArray(kpiSnapshot.employees)) return null;
+  const list = Array.isArray(employees) ? employees : kpiSnapshot.employees;
   return {
     fetchedAt: kpiSnapshot.fetchedAt || null,
     period: kpiSnapshot.period || null,
     sourceUrl: kpiSnapshot.sourceUrl || KPI_PAGE_URL,
     schemeId: kpiSnapshot.schemeId || 4893,
-    stats: summarizeKpiEmployees(kpiSnapshot.employees),
-    employees: kpiSnapshot.employees.map((e) => ({
+    rootId: kpiSnapshot.rootId || null,
+    rootGroup: rootGroup || null,
+    stats: summarizeKpiEmployees(list),
+    employees: list.map((e) => ({
       id: e.id,
       name: e.name,
       fg: e.fg ?? null,
@@ -345,16 +439,44 @@ function kpiMetaFromSnapshot(kpiSnapshot) {
   };
 }
 
+/** Результат расчёта для одной группы реестра в форме, пригодной для UI. */
+function buildGroupResult(groupName, result, kpiSnapshot) {
+  return {
+    name: groupName,
+    total: result.total,
+    maxTotal: 100,
+    indicators: result.indicators,
+    chat: {
+      dayTimings: result.dayTimings,
+    },
+    kpi: kpiSnapshot
+      ? kpiMetaFromSnapshot(kpiSnapshot, result.kpiEmployees, result.groupContext.rootGroup)
+      : null,
+    hasData: result.dayTimings > 0 || result.kpiEmployees.length > 0,
+    employeeCount: result.kpiEmployees.length,
+  };
+}
+
 /** Создаёт полный снимок МПСП за закрытый день (без записи на диск). */
 export function buildMpspSnapshot({
-  day, lineKey, lineName, timings, kpiSnapshot, fixedAt = new Date().toISOString(), kpiRequired = true,
+  day, lineKey, lineName, timings, kpiSnapshot, employeeGroups = [],
+  fixedAt = new Date().toISOString(), kpiRequired = true,
 }) {
-  const result = computeMpspIndicators({ day, timings, kpiSnapshot });
+  const result = computeMpspIndicators({ day, timings, kpiSnapshot, employeeGroups });
   const fixedDay = mskDayOfMs(parseMs(fixedAt) ?? Date.now());
   const expectedNextDay = addIsoDays(day, 1);
   const backfilled = Boolean(fixedDay && expectedNextDay && fixedDay > expectedNextDay);
+
+  const groups = {};
+  for (const groupName of result.groupContext.groupNames) {
+    const groupResult = computeMpspIndicators({
+      day, timings, kpiSnapshot, employeeGroups, group: groupName,
+    });
+    groups[groupName] = buildGroupResult(groupName, groupResult, kpiSnapshot);
+  }
+
   return {
-    schemaVersion: 1,
+    schemaVersion: MPSP_SCHEMA_VERSION,
     day,
     lineKey: lineKey || null,
     lineName: lineName || '',
@@ -366,7 +488,9 @@ export function buildMpspSnapshot({
     chat: {
       dayTimings: result.dayTimings,
     },
-    kpi: kpiMetaFromSnapshot(kpiSnapshot),
+    kpi: kpiMetaFromSnapshot(kpiSnapshot, null, result.groupContext.rootGroup),
+    hasData: result.dayTimings > 0 || result.kpiEmployees.length > 0,
+    groups,
     ...(kpiRequired && !kpiSnapshot ? { kpiMissing: true } : {}),
   };
 }
@@ -377,7 +501,12 @@ export function loadMpspSnapshots() {
   if (!fs.existsSync(MPSP_HISTORY_DIR)) return map;
   for (const name of fs.readdirSync(MPSP_HISTORY_DIR).filter((n) => /^\d{4}-\d{2}-\d{2}\.json$/.test(n)).sort()) {
     const snap = readJsonFile(path.join(MPSP_HISTORY_DIR, name), null);
-    if (snap && snap.day && Array.isArray(snap.indicators)) map.set(snap.day, snap);
+    if (!snap || !snap.day || !Array.isArray(snap.indicators)) continue;
+    // Снимки старых версий (другие веса, без групп) не используем — они будут
+    // пересозданы из истории при ближайшей сборке датасета.
+    if (Number(snap.schemaVersion) < MPSP_SCHEMA_VERSION) continue;
+    if (!snap.groups || typeof snap.groups !== 'object') continue;
+    map.set(snap.day, snap);
   }
   return map;
 }
@@ -394,7 +523,8 @@ function saveMpspSnapshot(snapshot) {
  * нулевые FG/CSAT.
  */
 export function ensureMpspSnapshots({
-  lineKey, lineName, timings, todayDay, kpiSnapshot = loadKpiLatest(), warnings = [], now = new Date(),
+  lineKey, lineName, timings, todayDay, kpiSnapshot = loadKpiLatest(),
+  employeeGroups = [], warnings = [], now = new Date(),
 }) {
   const existing = loadMpspSnapshots();
   const closedDays = new Set(existing.keys());
@@ -423,6 +553,7 @@ export function ensureMpspSnapshots({
       lineName,
       timings,
       kpiSnapshot: snapKpi,
+      employeeGroups,
       fixedAt: now.toISOString(),
       kpiRequired: true,
     });
@@ -442,18 +573,20 @@ export function ensureMpspSnapshots({
 
 /** Данные МПСП для dataset.json: снимки по дням + актуальный KPI-снимок. */
 export function buildMpspData({
-  timings, lineKey, lineName, todayDay, kpiSnapshot = loadKpiLatest(), warnings = [], now = new Date(),
+  timings, lineKey, lineName, todayDay, kpiSnapshot = loadKpiLatest(),
+  employeeGroups = [], warnings = [], now = new Date(),
 }) {
   const { snapshots, added, skipped } = ensureMpspSnapshots({
-    lineKey, lineName, timings, todayDay, kpiSnapshot, warnings, now,
+    lineKey, lineName, timings, todayDay, kpiSnapshot, employeeGroups, warnings, now,
   });
   const days = {};
   for (const day of [...snapshots.keys()].sort()) days[day] = snapshots.get(day);
   const latestDay = Object.keys(days).length ? Object.keys(days).sort().at(-1) : null;
+  const rootGroup = buildGroupContext(employeeGroups, kpiSnapshot).rootGroup;
   return {
     latestDay,
     days,
-    kpi: kpiMetaFromSnapshot(kpiSnapshot),
+    kpi: kpiMetaFromSnapshot(kpiSnapshot, null, rootGroup),
     sourceUrl: KPI_PAGE_URL,
     addedDays: added,
     skippedDays: skipped,

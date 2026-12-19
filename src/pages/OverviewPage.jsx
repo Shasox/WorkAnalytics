@@ -68,6 +68,15 @@ function fmtScore(value) {
   return n.toFixed(1).replace('.', ',');
 }
 
+const mpspKpiNumberFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+
+function fmtMpspKpiValue(value) {
+  if (value == null || value === '') return '—';
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '—';
+  return mpspKpiNumberFormat.format(n);
+}
+
 function deltaVs(prev, cur) {
   if (!prev || prev === 0) return null;
   return Math.round(((cur - prev) / prev) * 100);
@@ -106,11 +115,20 @@ export default function OverviewPage({ dataset, onNavigate }) {
     [dataset.mpsp],
   );
   const [mpspDay, setMpspDay] = useState(null);
+  const [mpspGroup, setMpspGroup] = useState('');
+  const [mpspDetailAll, setMpspDetailAll] = useState(false);
   const activeMpspDay = mpspDay && dataset.mpsp?.days?.[mpspDay]
     ? mpspDay
     : (dataset.mpsp?.latestDay || mpspDays[0] || null);
   const mpspSnap = activeMpspDay ? dataset.mpsp?.days?.[activeMpspDay] || null : null;
-  const mpspIndicators = mpspSnap?.indicators || [];
+  const mpspGroups = useMemo(
+    () => Object.keys(mpspSnap?.groups || {}).sort((a, b) => a.localeCompare(b, 'ru')),
+    [mpspSnap],
+  );
+  const activeMpspGroup = mpspGroup && mpspSnap?.groups?.[mpspGroup] ? mpspGroup : '';
+  const mpspScope = activeMpspGroup ? (mpspSnap?.groups?.[activeMpspGroup] || null) : mpspSnap;
+  const mpspScopeLabel = activeMpspGroup || '1л ЭДО';
+  const mpspIndicators = mpspScope?.indicators || [];
   const mpspEarnedExact = mpspIndicators.reduce(
     (sum, ind) => sum + (Number(ind.earnedExact) || Number(ind.earned) || 0),
     0,
@@ -148,6 +166,49 @@ export default function OverviewPage({ dataset, onNavigate }) {
       </div>
     );
   }
+
+  // Детализация МПСП по сотрудникам: чьи FG/CSAT ниже целей и на сколько
+  // п.п. они снизили вклад KPI относительно целевых 100% по этим показателям.
+  const mpspKpiMeta = mpspScope?.kpi || mpspSnap?.kpi || null;
+  const mpspFgThreshold = Number(mpspKpiMeta?.stats?.fg?.threshold ?? 90);
+  const mpspCsatThreshold = Number(mpspKpiMeta?.stats?.csat?.threshold ?? 4.5);
+  const mpspFgInd = mpspIndicators.find((ind) => ind.key === 'fg') || null;
+  const mpspCsatInd = mpspIndicators.find((ind) => ind.key === 'csat') || null;
+  const mpspFgWeight = Number(mpspFgInd?.weight) || 0;
+  const mpspCsatWeight = Number(mpspCsatInd?.weight) || 0;
+  const mpspFgCount = Number(mpspFgInd?.count) || 0;
+  const mpspCsatCount = Number(mpspCsatInd?.count) || 0;
+  const mpspKpiEmployees = Array.isArray(mpspKpiMeta?.employees) ? mpspKpiMeta.employees : [];
+  const mpspDetailRows = mpspKpiEmployees.map((emp) => {
+    const fg = emp.fg != null && Number.isFinite(Number(emp.fg)) ? Number(emp.fg) : null;
+    const csat = emp.csat != null && Number.isFinite(Number(emp.csat)) ? Number(emp.csat) : null;
+    const fgMet = fg == null ? null : fg > mpspFgThreshold;
+    const csatMet = csat == null ? null : csat > mpspCsatThreshold;
+    const fgEarned = fgMet && mpspFgCount > 0 ? mpspFgWeight / mpspFgCount : 0;
+    const fgPotential = fg != null && mpspFgCount > 0 ? mpspFgWeight / mpspFgCount : 0;
+    const csatEarned = csatMet && mpspCsatCount > 0 ? mpspCsatWeight / mpspCsatCount : 0;
+    const csatPotential = csat != null && mpspCsatCount > 0 ? mpspCsatWeight / mpspCsatCount : 0;
+    const earned = fgEarned + csatEarned;
+    const loss = Math.max(0, (fgPotential - fgEarned) + (csatPotential - csatEarned));
+    return {
+      id: emp.id,
+      name: emp.name,
+      fg,
+      csat,
+      fgMet,
+      csatMet,
+      earned,
+      loss,
+      hasScores: fg != null || csat != null,
+    };
+  }).sort((a, b) => (
+    b.loss - a.loss
+    || b.earned - a.earned
+    || String(a.name).localeCompare(String(b.name), 'ru')
+  ));
+  const mpspNegativeRows = mpspDetailRows.filter((row) => row.loss > 0.0005);
+  const mpspTotalLoss = mpspNegativeRows.reduce((sum, row) => sum + row.loss, 0);
+  const mpspDetailVisible = mpspDetailAll ? mpspDetailRows : mpspNegativeRows;
 
   const totalDelta = deltaVs(prevPeriod?.totalEvents, summary.total);
   const pieData = CATEGORY_KEYS.map((key) => ({
@@ -198,32 +259,53 @@ export default function OverviewPage({ dataset, onNavigate }) {
           title="МПСП"
           subtitle={
             mpspSnap
-              ? `Мульти-показательная система поддержки · ${mpspSnap.lineName || '1-я линия ЭДО'} · закрытый день ${fmtDayLabel(mpspSnap.day)}`
+              ? `Мульти-показательная система поддержки · ${mpspScopeLabel} · закрытый день ${fmtDayLabel(mpspSnap.day)}`
               : 'Мульти-показательная система поддержки · расчёт по данным закрытого дня'
           }
           actions={
             mpspSnap ? (
-              mpspDays.length > 1 ? (
-                <label className="select-wrap select-wrap-compact mpsp-day-select">
-                  <span className="select-label">Закрытый день</span>
-                  <select
-                    className="select"
-                    value={activeMpspDay}
-                    onChange={(e) => setMpspDay(e.target.value)}
-                    aria-label="Закрытый день для расчёта МПСП"
-                  >
-                    {mpspDays.map((day) => (
-                      <option key={day} value={day}>
-                        {fmtDayLabel(day)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <span className="mpsp-fixed-pill">
-                  Закрытый день · {fmtDayLabel(mpspSnap.day)}
-                </span>
-              )
+              <div className="mpsp-controls">
+                {mpspGroups.length > 0 ? (
+                  <label className="select-wrap select-wrap-compact mpsp-group-select">
+                    <span className="select-label">Группа</span>
+                    <select
+                      className="select"
+                      value={activeMpspGroup}
+                      onChange={(e) => {
+                        setMpspGroup(e.target.value);
+                        setMpspDetailAll(false);
+                      }}
+                      aria-label="Группа для расчёта МПСП"
+                    >
+                      <option value="">1л ЭДО</option>
+                      {mpspGroups.map((group) => (
+                        <option key={group} value={group}>{group}</option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                {mpspDays.length > 1 ? (
+                  <label className="select-wrap select-wrap-compact mpsp-day-select">
+                    <span className="select-label">Закрытый день</span>
+                    <select
+                      className="select"
+                      value={activeMpspDay}
+                      onChange={(e) => setMpspDay(e.target.value)}
+                      aria-label="Закрытый день для расчёта МПСП"
+                    >
+                      {mpspDays.map((day) => (
+                        <option key={day} value={day}>
+                          {fmtDayLabel(day)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <span className="mpsp-fixed-pill">
+                    Закрытый день · {fmtDayLabel(mpspSnap.day)}
+                  </span>
+                )}
+              </div>
             ) : null
           }
         />
@@ -232,9 +314,15 @@ export default function OverviewPage({ dataset, onNavigate }) {
             title="Нет зафиксированного расчёта МПСП"
             text="МПСП фиксируется после закрытия дня, когда в данных есть тайминги чатов и KPI-снимок FG/CSAT из Saby. Проверьте синхронизацию KPI или повторите сбор данных."
           />
+        ) : !mpspScope || mpspScope.hasData === false ? (
+          <EmptyState
+            title="Нет данных по выбранной группе"
+            text={`За закрытый день ${fmtDayLabel(mpspSnap.day)} в таймингах чатов и KPI-схеме нет сотрудников группы «${mpspScopeLabel}». Выберите другую группу или закрытый день.`}
+          />
         ) : (
-          <div className="mpsp-layout">
-            <div className="mpsp-chart-panel">
+          <>
+            <div className="mpsp-layout">
+              <div className="mpsp-chart-panel">
               <div className="mpsp-chart-wrap">
                 <ResponsiveContainer width="100%" height={270}>
                   <PieChart>
@@ -265,8 +353,8 @@ export default function OverviewPage({ dataset, onNavigate }) {
                     />
                   </PieChart>
                 </ResponsiveContainer>
-                <div className="mpsp-center" aria-label={`Итог МПСП ${fmtScore(mpspSnap.total)} процентов`}>
-                  <div className="mpsp-total">{fmtScore(mpspSnap.total)}%</div>
+                <div className="mpsp-center" aria-label={`Итог МПСП ${fmtScore(mpspScope.total)} процентов`}>
+                  <div className="mpsp-total">{fmtScore(mpspScope.total)}%</div>
                   <div className="mpsp-total-cap">итог МПСП</div>
                   <div className="mpsp-total-sub">{fmtScore(mpspEarnedExact)} из 100 п.п.</div>
                 </div>
@@ -284,17 +372,17 @@ export default function OverviewPage({ dataset, onNavigate }) {
                 <div className="mpsp-meta-row">
                   <span>FG и CSAT</span>
                   <b>
-                    {mpspSnap.kpi
-                      ? `KPI-схема ${mpspSnap.kpi.schemeId || 4893}${mpspSnap.kpi.period ? ` · ${fmtRange(mpspSnap.kpi.period.dateStart, mpspSnap.kpi.period.dateEnd)}` : ''}`
+                    {mpspKpiMeta
+                      ? `KPI-схема ${mpspKpiMeta.schemeId || 4893}${mpspKpiMeta.rootGroup ? ` · ${mpspKpiMeta.rootGroup}` : ''}${mpspKpiMeta.period ? ` · ${fmtRange(mpspKpiMeta.period.dateStart, mpspKpiMeta.period.dateEnd)}` : ''}`
                       : 'нет данных KPI'}
                   </b>
                 </div>
               </div>
 
-              {mpspSnap.kpi?.sourceUrl || dataset.mpsp?.sourceUrl ? (
+              {mpspKpiMeta?.sourceUrl || dataset.mpsp?.sourceUrl ? (
                 <a
                   className="mpsp-source-link"
-                  href={mpspSnap.kpi?.sourceUrl || dataset.mpsp.sourceUrl}
+                  href={mpspKpiMeta?.sourceUrl || dataset.mpsp.sourceUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
@@ -353,8 +441,99 @@ export default function OverviewPage({ dataset, onNavigate }) {
                   </div>
                 );
               })}
+              </div>
             </div>
-          </div>
+
+            <div className="mpsp-detail" aria-label="Детализация МПСП по сотрудникам">
+              <div className="mpsp-detail-head">
+                <div className="mpsp-detail-title-wrap">
+                  <h4 className="mpsp-detail-title">Детализация: сотрудники, повлиявшие на МПСП</h4>
+                  <p className="mpsp-detail-sub">
+                    {mpspDetailRows.length
+                      ? `FG и CSAT ниже целей снизили итог на ${fmtScore(mpspTotalLoss)} п.п. · ${mpspScopeLabel} · сначала сотрудники со снижением`
+                      : `FG и CSAT · ${mpspScopeLabel}`}
+                  </p>
+                </div>
+                {mpspDetailRows.length > 0 ? (
+                  <div
+                    className="mpsp-detail-tabs"
+                    role="tablist"
+                    aria-label="Фильтр сотрудников в детализации МПСП"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={!mpspDetailAll}
+                      className={`mpsp-detail-tab ${!mpspDetailAll ? 'is-active' : ''}`}
+                      onClick={() => setMpspDetailAll(false)}
+                    >
+                      Снизившие итог <b>{mpspNegativeRows.length}</b>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mpspDetailAll}
+                      className={`mpsp-detail-tab ${mpspDetailAll ? 'is-active' : ''}`}
+                      onClick={() => setMpspDetailAll(true)}
+                    >
+                      Все сотрудники <b>{mpspDetailRows.length}</b>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
+              {!mpspDetailRows.length ? (
+                <div className="mpsp-detail-empty">
+                  {mpspKpiMeta?.employees?.length === 0
+                    ? `В KPI-схеме ${mpspKpiMeta?.schemeId || 4893} нет сотрудников группы «${mpspScopeLabel}» — оценки FG и CSAT не влияют на итог, детализация недоступна.`
+                    : 'Нет данных KPI для детализации по сотрудникам.'}
+                </div>
+              ) : mpspDetailVisible.length === 0 ? (
+                <div className="mpsp-detail-empty">
+                  Сотрудников, чьи FG или CSAT снизили итог, нет — все заполненные оценки выше целей.
+                </div>
+              ) : (
+                <div className="mpsp-detail-list">
+                  {mpspDetailVisible.map((row) => {
+                    const failed = row.loss > 0.0005;
+                    const neutral = !row.hasScores;
+                    const rowClass = failed ? 'is-bad' : neutral ? 'is-empty' : 'is-good';
+                    const impactTitle = failed
+                      ? `Недобор к цели: −${fmtScore(row.loss)} п.п. · FG: ${fmtMpspKpiValue(row.fg)} (${row.fgMet === null ? 'нет оценки' : row.fgMet ? 'цель достигнута' : 'ниже цели'}) · CSAT: ${fmtMpspKpiValue(row.csat)} (${row.csatMet === null ? 'нет оценки' : row.csatMet ? 'цель достигнута' : 'ниже цели'})`
+                      : `Вклад в итог: +${fmtScore(row.earned)} п.п.`;
+                    return (
+                      <div
+                        className={`mpsp-detail-row ${rowClass}`}
+                        key={row.id || row.name}
+                      >
+                        <span className="mpsp-detail-name" title={row.name}>{row.name}</span>
+                        <span className="mpsp-detail-scores">
+                          <span
+                            className={`mpsp-detail-score ${row.fgMet === null ? 'is-empty' : row.fgMet ? 'is-good' : 'is-bad'}`}
+                            title={`FG: ${fmtMpspKpiValue(row.fg)} · цель > ${fmtMpspKpiValue(mpspFgThreshold)}`}
+                          >
+                            FG <b>{fmtMpspKpiValue(row.fg)}</b>
+                          </span>
+                          <span
+                            className={`mpsp-detail-score ${row.csatMet === null ? 'is-empty' : row.csatMet ? 'is-good' : 'is-bad'}`}
+                            title={`CSAT: ${fmtMpspKpiValue(row.csat)} · цель > ${fmtMpspKpiValue(mpspCsatThreshold)}`}
+                          >
+                            CSAT <b>{fmtMpspKpiValue(row.csat)}</b>
+                          </span>
+                        </span>
+                        <span
+                          className={`mpsp-detail-impact ${failed ? 'is-bad' : neutral ? 'is-empty' : 'is-good'}`}
+                          title={impactTitle}
+                        >
+                          {failed ? `−${fmtScore(row.loss)} п.п.` : neutral ? '—' : `+${fmtScore(row.earned)} п.п.`}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </>
         )}
       </Card>
 

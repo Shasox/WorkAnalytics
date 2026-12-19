@@ -1004,6 +1004,7 @@ export function buildDataset() {
       lineKey: CHAT_LINE.folder,
       lineName: chats.line?.name || CHAT_LINE.name,
       todayDay: mskStamp().day,
+      employeeGroups: employees.groups || [],
       warnings,
     });
   } catch (err) {
