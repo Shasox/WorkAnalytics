@@ -2439,46 +2439,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           >
             <div className="dynamics-chart-toolbar">
               <div
-                className={`chart-time-filter ${chartTimeFilterActive ? 'is-active' : ''}`}
-                role="group"
-                aria-label="Временной интервал детализации диаграммы"
-              >
-                <span
-                  className="chart-time-filter-label"
-                  title="Временной промежуток по МСК для детализации и масштабирования графика"
-                >
-                  Интервал
-                </span>
-                <input
-                  type="time"
-                  className="chart-time-input"
-                  value={chartTimeFrom}
-                  onChange={(e) => setChartTimeFrom(e.target.value)}
-                  aria-label="Начало временного интервала"
-                  title="Начало интервала (время МСК)"
-                />
-                <span className="chart-time-sep">—</span>
-                <input
-                  type="time"
-                  className="chart-time-input"
-                  value={chartTimeTo}
-                  onChange={(e) => setChartTimeTo(e.target.value)}
-                  aria-label="Конец временного интервала"
-                  title="Конец интервала (время МСК)"
-                />
-                {chartTimeFilterActive ? (
-                  <button
-                    type="button"
-                    className="chart-time-clear"
-                    onClick={() => { setChartTimeFrom(''); setChartTimeTo(''); }}
-                    title="Сбросить временной интервал"
-                    aria-label="Сбросить временной интервал"
-                  >
-                    <X size={11} />
-                  </button>
-                ) : null}
-              </div>
-              <div
                 className="chart-zoom-controls"
                 role="group"
                 aria-label="Масштабирование диаграммы «Динамика показателей»"
@@ -2520,6 +2480,53 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                   <RotateCcw size={12} />
                 </button>
               </div>
+              <div
+                className={`chart-time-filter ${chartTimeFilterActive ? 'is-active' : ''}`}
+                role="group"
+                aria-label="Временной интервал детализации диаграммы"
+              >
+                <span
+                  className="chart-time-filter-label"
+                  title="Временной промежуток по МСК для детализации и масштабирования графика"
+                >
+                  <Clock size={12} strokeWidth={2} />
+                  <span>Интервал</span>
+                </span>
+                <span className="chart-time-pair">
+                  <span className="chart-time-cap">с</span>
+                  <input
+                    type="time"
+                    className="chart-time-input"
+                    value={chartTimeFrom}
+                    onChange={(e) => setChartTimeFrom(e.target.value)}
+                    aria-label="Начало временного интервала"
+                    title="Начало интервала (время МСК)"
+                  />
+                </span>
+                <span className="chart-time-arrow" aria-hidden="true">→</span>
+                <span className="chart-time-pair">
+                  <span className="chart-time-cap">по</span>
+                  <input
+                    type="time"
+                    className="chart-time-input"
+                    value={chartTimeTo}
+                    onChange={(e) => setChartTimeTo(e.target.value)}
+                    aria-label="Конец временного интервала"
+                    title="Конец интервала (время МСК)"
+                  />
+                </span>
+                {chartTimeFilterActive ? (
+                  <button
+                    type="button"
+                    className="chart-time-clear"
+                    onClick={() => { setChartTimeFrom(''); setChartTimeTo(''); }}
+                    title="Сбросить временной интервал"
+                    aria-label="Сбросить временной интервал"
+                  >
+                    <X size={12} />
+                  </button>
+                ) : null}
+              </div>
             </div>
             {chartZoom > 1 && chartZoomAvailable ? (
               <div className="chart-zoom-pan" role="group" aria-label="Сдвиг видимой части диаграммы">
@@ -2544,7 +2551,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
                 data={chartWindow.data}
-                margin={{ top: chartZoom > 1 && chartZoomAvailable ? 52 : 28, right: showCompletedBars ? 2 : 16, bottom: 0, left: -14 }}
+                margin={{ top: chartZoom > 1 && chartZoomAvailable ? 54 : 34, right: showCompletedBars ? 2 : 16, bottom: 0, left: -14 }}
               >
                 <CartesianGrid vertical={false} stroke="rgba(148,163,184,0.12)" />
                 <XAxis

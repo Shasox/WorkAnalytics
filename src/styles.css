@@ -6454,81 +6454,125 @@ h1, h2, h3, p {
 .chart-time-filter {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 23px;
-  padding: 0 5px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: rgba(10, 16, 33, 0.72);
-  backdrop-filter: blur(4px);
+  gap: 8px;
+  height: 28px;
+  padding: 0 7px 0 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(9, 15, 32, 0.8);
+  box-shadow: 0 4px 14px rgba(2, 6, 18, 0.22);
+  backdrop-filter: blur(6px);
   color: var(--muted);
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+.chart-time-filter:hover {
+  border-color: rgba(148, 163, 184, 0.28);
 }
 
 .chart-time-filter.is-active {
-  border-color: rgba(124, 140, 255, 0.42);
-  background: rgba(20, 28, 56, 0.82);
+  border-color: rgba(124, 140, 255, 0.45);
+  background: rgba(17, 25, 52, 0.88);
+  box-shadow: 0 0 0 1px rgba(124, 140, 255, 0.08), 0 4px 14px rgba(2, 6, 18, 0.28);
 }
 
 .chart-time-filter-label {
-  font-size: 9px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: #aeb9d6;
   cursor: help;
   white-space: nowrap;
 }
 
-.chart-time-input {
-  width: 58px;
-  height: 19px;
-  padding: 0 2px;
-  border-radius: 5px;
-  border: 1px solid var(--border);
-  background: rgba(15, 22, 43, 0.68);
-  color: #dbe4fb;
-  font-family: var(--font);
+.chart-time-filter-label svg {
+  flex-shrink: 0;
+  color: #8ea0ff;
+  opacity: 0.9;
+}
+
+.chart-time-filter.is-active .chart-time-filter-label {
+  color: #dbe3ff;
+}
+
+.chart-time-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.chart-time-cap {
   font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--muted-2);
+}
+
+.chart-time-input {
+  width: 66px;
+  height: 22px;
+  padding: 0 3px 0 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(15, 22, 43, 0.75);
+  color: #e6ecff;
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
   color-scheme: dark;
+  transition: border-color 0.14s, background 0.14s, box-shadow 0.14s;
 }
 
 .chart-time-input:hover {
-  border-color: var(--border-strong);
+  border-color: rgba(148, 163, 184, 0.3);
+  background: rgba(20, 29, 56, 0.85);
 }
 
 .chart-time-input:focus {
   outline: none;
   border-color: rgba(124, 140, 255, 0.65);
+  background: rgba(20, 29, 56, 0.92);
+  box-shadow: 0 0 0 2px rgba(124, 140, 255, 0.15);
 }
 
 .chart-time-input::-webkit-calendar-picker-indicator {
-  opacity: 0.55;
-  transform: scale(0.72);
-  margin-left: -3px;
+  opacity: 0.5;
+  transform: scale(0.78);
+  margin-left: -2px;
   cursor: pointer;
 }
 
-.chart-time-sep {
-  font-size: 10px;
+.chart-time-input::-webkit-calendar-picker-indicator:hover {
+  opacity: 0.9;
+}
+
+.chart-time-arrow {
+  font-size: 11px;
   color: var(--muted-2);
 }
 
 .chart-time-clear {
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   display: grid;
   place-items: center;
   padding: 0;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: rgba(148, 163, 184, 0.08);
+  color: #9da9c8;
   cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
 }
 
 .chart-time-clear:hover {
-  background: rgba(124, 140, 255, 0.16);
+  background: rgba(124, 140, 255, 0.18);
+  border-color: rgba(124, 140, 255, 0.3);
   color: #fff;
 }
 
