@@ -950,6 +950,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
           <>
             <div className="mpsp-layout">
               <div className="mpsp-chart-panel">
+              <div className="mpsp-chart-area">
               <div className="mpsp-chart-wrap">
                 <ResponsiveContainer width="100%" height={270}>
                   <PieChart accessibilityLayer={false}>
@@ -986,7 +987,9 @@ export default function OverviewPage({ dataset, onNavigate }) {
                   <div className="mpsp-total-sub">{fmtScore(mpspEarnedExact)} из 100</div>
                 </div>
               </div>
+              </div>
 
+              <div className="mpsp-chart-footer">
               <a
                 className="mpsp-source-link"
                 href={mpspKpiUrl}
@@ -1016,6 +1019,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
                   </p>
                 </div>
               </details>
+              </div>
             </div>
 
             <div className="mpsp-widgets" aria-label="Показатели МПСП">

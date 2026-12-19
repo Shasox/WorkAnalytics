@@ -90,8 +90,11 @@ h1, h2, h3, p {
 }
 
 .page {
-  max-width: 1460px;
-  margin: 0 auto;
+  /* Контент занимает всю доступную ширину между сайдбаром и правым краем
+     (без центрирования в фиксированной колонке 1460px). */
+  width: 100%;
+  max-width: none;
+  margin: 0;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -1650,8 +1653,8 @@ h1, h2, h3, p {
   background: rgba(251, 191, 36, 0.08);
   color: #fde68a;
   font-size: 12px;
-  max-width: 1460px;
-  margin: 0 auto 16px;
+  max-width: none;
+  margin: 0 0 16px;
 }
 
 /* ---------------- Animations ---------------- */
@@ -1731,8 +1734,8 @@ h1, h2, h3, p {
   display: flex;
   align-items: center;
   gap: 9px;
-  max-width: 1460px;
-  margin: 0 auto 14px;
+  max-width: none;
+  margin: 0 0 14px;
   padding: 9px 14px;
   border-radius: 12px;
   border: 1px solid rgba(124, 140, 255, 0.32);
@@ -6726,11 +6729,37 @@ h1, h2, h3, p {
   min-width: 0;
 }
 
+.mpsp-chart-area {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 270px;
+}
+
 .mpsp-chart-wrap {
   position: relative;
   width: 100%;
   max-width: 296px;
   margin: 0 auto;
+}
+
+/* Ссылка «Открыть KPI-раздел Saby» и формула прижаты к низу карточки:
+   ссылка — непосредственно над сворачиваемым блоком «Как считается итог МПСП». */
+.mpsp-chart-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  margin-top: auto;
+}
+
+.mpsp-chart-footer .mpsp-formula {
+  margin-top: 0;
+}
+
+.mpsp-chart-footer .mpsp-source-link {
+  align-self: flex-start;
 }
 
 .mpsp-center {
