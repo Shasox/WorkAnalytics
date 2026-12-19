@@ -1191,6 +1191,97 @@ async function analyzeEscalationsForDays({
   return { primaryTimings, secondLineTimings, chats, errors };
 }
 
+const OUTLIER_CLUSTER_GAP_DAYS = 10;
+const OUTLIER_CLUSTER_GAP_MS = OUTLIER_CLUSTER_GAP_DAYS * 86400000;
+
+function printedRowDay(row) {
+  return row?.closed?.day || row?.taken?.day || row?.created?.day || null;
+}
+
+/**
+ * Отделяет строки-аномалии другого периода от основной массы загрузки.
+ * Например, в экспорте за сентябрь 2026 могут встретиться единичные строки
+ * 2021–2023 годов: дни группируются в кластеры по непрерывности (пауза
+ * ≤ 10 дней), основным считается кластер с наибольшим числом строк, а
+ * маленькие изолированные кластеры (≤ 1% основной массы, но не более 3 строк
+ * для малых файлов) помечаются как аномалии и не загружаются.
+ */
+export function splitOutlierPrintedRows(printedRows) {
+  const list = Array.isArray(printedRows) ? printedRows : [];
+  const dayCounts = new Map();
+  for (const row of list) {
+    const day = printedRowDay(row);
+    if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    dayCounts.set(day, (dayCounts.get(day) || 0) + 1);
+  }
+  if (dayCounts.size < 2) {
+    return {
+      kept: list,
+      outliers: [],
+      anomalyDays: [],
+      dominantRange: dayCounts.size
+        ? { from: [...dayCounts.keys()][0], to: [...dayCounts.keys()][0] }
+        : null,
+    };
+  }
+  const sortedDays = [...dayCounts.keys()].sort();
+  const clusters = [];
+  for (const day of sortedDays) {
+    const ms = Date.parse(`${day}T00:00:00Z`);
+    const last = clusters[clusters.length - 1];
+    if (last && Number.isFinite(ms) && ms - last.lastMs <= OUTLIER_CLUSTER_GAP_MS) {
+      last.days.push(day);
+      last.lastMs = ms;
+      last.count += dayCounts.get(day) || 0;
+    } else {
+      clusters.push({
+        days: [day],
+        firstMs: ms,
+        lastMs: ms,
+        count: dayCounts.get(day) || 0,
+      });
+    }
+  }
+  const dominant = clusters.reduce((best, cluster) => (
+    !best || cluster.count > best.count ? cluster : best
+  ), null);
+  const limit = Math.max(3, Math.floor((dominant?.count || 0) * 0.01));
+  const outlierDays = new Set();
+  for (const cluster of clusters) {
+    if (cluster === dominant) continue;
+    if (cluster.count <= limit) {
+      for (const day of cluster.days) outlierDays.add(day);
+    }
+  }
+  if (!outlierDays.size) {
+    const dominantDays = dominant?.days || sortedDays;
+    return {
+      kept: list,
+      outliers: [],
+      anomalyDays: [],
+      dominantRange: { from: dominantDays[0], to: dominantDays[dominantDays.length - 1] },
+    };
+  }
+  const kept = [];
+  const outliers = [];
+  for (const row of list) {
+    const day = printedRowDay(row);
+    if (day && outlierDays.has(day)) outliers.push(row);
+    else kept.push(row);
+  }
+  const anomalyDays = [...dayCounts.entries()]
+    .filter(([day]) => outlierDays.has(day))
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([day, count]) => ({ day, count }));
+  const dominantDays = dominant?.days || sortedDays;
+  return {
+    kept,
+    outliers,
+    anomalyDays,
+    dominantRange: { from: dominantDays[0], to: dominantDays[dominantDays.length - 1] },
+  };
+}
+
 export async function buildPrintedChatListImport({
   table,
   roles,
@@ -1200,7 +1291,10 @@ export async function buildPrintedChatListImport({
 } = {}) {
   const operatorDirectory = loadOperatorDirectoryInfo();
   const rows = table?.rows || [];
-  const printedRows = rows.map((row, idx) => parsePrintedRow(row, roles, idx, fallbackLineFolder, operatorDirectory));
+  const allPrintedRows = rows.map((row, idx) => parsePrintedRow(row, roles, idx, fallbackLineFolder, operatorDirectory));
+  const rowSplit = splitOutlierPrintedRows(allPrintedRows);
+  const printedRows = rowSplit.kept;
+  const outlierRows = rowSplit.outliers;
   const hasSession = fs.existsSync(path.join(DATA_DIR, 'saby-session.json'));
   const canEnrich = Boolean(enrichChatAnalysis && hasSession);
   const enrichmentResults = canEnrich
@@ -1288,14 +1382,32 @@ export async function buildPrintedChatListImport({
   const operators = new Set(timings.map((t) => t.operatorName).filter(Boolean));
   const lines = new Set(timings.map((t) => t.lineKey).filter(Boolean));
   const createdDays = printedRows.map((p) => p.created?.day).filter(Boolean).sort();
+  const anomalies = {
+    count: outlierRows.length,
+    days: rowSplit.anomalyDays,
+    dominantRange: rowSplit.dominantRange,
+    rows: outlierRows.slice(0, 100).map((p) => ({
+      appealId: p.appealId,
+      chatId: p.chatId,
+      uuid: p.uuid,
+      operatorName: p.operatorName,
+      createdAt: p.created?.raw || null,
+      takenAt: p.taken?.raw || null,
+      closedAt: p.closed?.raw || null,
+      day: printedRowDay(p),
+      sourceUrl: p.sourceUrl,
+    })),
+  };
   return {
     snapshots,
     chatTimingsByLine,
     timings,
     days,
-    rowsCount: printedRows.length,
-    parsedCount: printedRows.length,
+    rowsCount: allPrintedRows.length,
+    parsedCount: allPrintedRows.length,
+    acceptedRowsCount: printedRows.length,
     timingsCount: timings.length,
+    anomalies,
     escalationChats: escalationInfo.chats,
     escalationErrors: escalationInfo.errors,
     operatorsCount: operators.size,

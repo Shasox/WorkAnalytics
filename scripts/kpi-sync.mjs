@@ -1365,6 +1365,12 @@ export function saveKpiSnapshot(snapshot) {
   writeJsonFile(KPI_LATEST_FILE, snapshot);
   const day = mskStamp(new Date(snapshot.fetchedAt || Date.now())).day;
   writeJsonFile(path.join(KPI_HISTORY_DIR, `${day}.json`), snapshot);
+  // Текущий месяц дополнительно архивируется в months/<YYYY-MM>.json:
+  // после перехода на следующий месяц последний снимок прошлого месяца
+  // остаётся доступным для фиксации его закрытых дней в МПСП.
+  const periodStart = String(snapshot?.period?.dateStart || '');
+  const month = /^\d{4}-\d{2}/.test(periodStart) ? periodStart.slice(0, 7) : day.slice(0, 7);
+  writeJsonFile(path.join(KPI_MONTH_HISTORY_DIR, `${month}.json`), snapshot);
   return KPI_LATEST_FILE;
 }
 

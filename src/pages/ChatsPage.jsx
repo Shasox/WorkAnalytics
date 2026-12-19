@@ -3485,6 +3485,9 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                         {uploadResult.summary.printedChatList?.escalationsCount != null
                           ? ` · эскалаций на 2л: ${fmtNum(uploadResult.summary.printedChatList.escalationsCount)}`
                           : ''}
+                        {uploadResult.summary.printedChatList?.anomaliesCount
+                          ? ` · пропущено строк-аномалий: ${fmtNum(uploadResult.summary.printedChatList.anomaliesCount)}`
+                          : ''}
                         {uploadResult.summary.missingFields?.length
                           ? `. В печатной форме отсутствуют: ${uploadResult.summary.missingFields.join(', ')} — дополнено анализом чата по ссылке.`
                           : ''}

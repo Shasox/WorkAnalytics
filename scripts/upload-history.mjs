@@ -858,6 +858,7 @@ export async function processUploadedFile({
         missingFields: printedResult.missingFields,
         items: printedResult.items,
         rows: printedResult.printedRows,
+        anomalies: printedResult.anomalies || { count: 0, days: [], rows: [] },
         escalations: {
           chats: printedResult.escalationChats || [],
           errors: printedResult.escalationErrors || [],
@@ -895,6 +896,8 @@ export async function processUploadedFile({
         fallbackChats: printedResult.fallbackChats,
         canEnrich: printedResult.canEnrich,
         timings: printedResult.timingsCount,
+        anomaliesCount: printedResult.anomalies?.count || 0,
+        anomaliesDays: printedResult.anomalies?.days || [],
         escalationsCount: (printedResult.escalationChats || []).length,
         escalationChats: printedResult.escalationChats || [],
         escalationErrors: (printedResult.escalationErrors || []).slice(0, 50),
@@ -908,10 +911,14 @@ export async function processUploadedFile({
     const daysText = importedDays.length
       ? `${importedDays.length} дн. (${importedDays[0]}${importedDays.length > 1 ? `–${importedDays[importedDays.length - 1]}` : ''})`
       : '—';
-    message = `Печатная форма «Список чатов»: чатов ${printedResult.rowsCount}, проанализировано ${printedResult.enrichedChats}`
+    const rowsCount = printedResult.rowsCount || (printedResult.acceptedRowsCount || 0) + (printedResult.anomalies?.count || 0);
+    const acceptedCount = printedResult.acceptedRowsCount ?? printedResult.rowsCount;
+    const anomalyCount = printedResult.anomalies?.count || 0;
+    message = `Печатная форма «Список чатов»: строк ${rowsCount}, загружено чатов ${acceptedCount}, проанализировано ${printedResult.enrichedChats}`
       + `${printedResult.fallbackChats ? `, по данным формы ${printedResult.fallbackChats}` : ''}; `
       + `эскалаций на 2л ${(printedResult.escalationChats || []).length}; `
-      + `загружено срезов ${importedSnapshots} за ${daysText}, таймингов чатов ${printedResult.timingsCount}`;
+      + `загружено срезов ${importedSnapshots} за ${daysText}, таймингов чатов ${printedResult.timingsCount}`
+      + `${anomalyCount ? `; пропущено строк-аномалий ${anomalyCount}` : ''}`;
   } else if (importedSnapshots > 0) {
     message = `Загружено срезов: ${importedSnapshots} за ${importedDays.length} дн. (${importedDays[0]}${importedDays.length > 1 ? `–${importedDays[importedDays.length - 1]}` : ''}), операторов ${normalized.operatorsCount}, строк ${table.rows.length}`;
   } else {
@@ -930,11 +937,37 @@ export async function processUploadedFile({
     ...(printedResult ? {
       enrichedChats: printedResult.enrichedChats,
       fallbackChats: printedResult.fallbackChats,
+      anomaliesCount: printedResult.anomalies?.count || 0,
       escalationsCount: (printedResult.escalationChats || []).length,
     } : {}),
     fileId: id,
     message,
   });
+  const anomalyInfo = printedResult?.anomalies || null;
+  if (anomalyInfo?.count > 0) {
+    const anomalyDays = anomalyInfo.days || [];
+    const anomalyDaysText = anomalyDays
+      .map((item) => `${item.day} (${item.count})`)
+      .join(', ');
+    appendUploadLog({
+      ...baseLog,
+      ts: new Date().toISOString(),
+      kind: 'anomaly',
+      action: 'Аномалия загрузки',
+      anomaly: true,
+      anomalyType: 'upload-outliers',
+      scope: 'upload',
+      status: 422,
+      ok: false,
+      rows: anomalyInfo.count,
+      dateRange: anomalyDays.length
+        ? { from: anomalyDays[0].day, to: anomalyDays[anomalyDays.length - 1].day }
+        : null,
+      fileId: id,
+      message: `Аномалия загрузки · ${safeName}: пропущено строк вне основного периода загрузки — ${anomalyInfo.count}`
+        + `${anomalyDaysText ? ` (${anomalyDaysText})` : ''}; в датасет не загружены`,
+    });
+  }
   return {
     ok: true,
     status: 200,
@@ -944,6 +977,8 @@ export async function processUploadedFile({
     importedSnapshots,
     importedDays,
     importedChatTimings,
+    anomaliesCount: anomalyInfo?.count || 0,
+    anomalies: anomalyInfo,
     escalationsCount: printedResult ? (printedResult.escalationChats || []).length : 0,
     escalationChats: printedResult?.escalationChats || [],
     analysisFile: summary.analysisFile,

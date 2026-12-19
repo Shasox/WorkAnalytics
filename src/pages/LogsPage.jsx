@@ -413,9 +413,9 @@ export default function LogsPage({ dataset = null }) {
                       type="button"
                       className={`${uploadKind === 'anomaly' ? 'is-active' : ''} logs-anomaly-tab`}
                       onClick={() => setUploadKind('anomaly')}
-                      title="Аномалии 0% выполнения в «Чатах» и МПСП"
+                      title="Аномалии 0% выполнения в «Чатах»/МПСП и аномалии загрузки (строки вне периода)"
                     >
-                      Аномалии 0% <span className="logs-tab-count">{uploadCounts.anomaly}</span>
+                      Аномалии <span className="logs-tab-count">{uploadCounts.anomaly}</span>
                     </button>
                   </div>
                 </div>
@@ -427,7 +427,7 @@ export default function LogsPage({ dataset = null }) {
                   text={
                     uploadEntries.length
                       ? 'Выберите другой тип операции.'
-                      : 'Нажмите «Сбор срезов» в разделе «Чаты», загрузите XML/XLS-файл или сформируйте отчёт — операции появятся здесь. Аномалии 0% выполнения в «Чатах» и МПСП подсвечиваются здесь автоматически.'
+                      : 'Нажмите «Сбор срезов» в разделе «Чаты», загрузите XML/XLS-файл или сформируйте отчёт — операции появятся здесь. Аномалии 0% выполнения в «Чатах»/МПСП и аномалии загрузки (строки вне периода) подсвечиваются здесь автоматически.'
                   }
                 />
               ) : (
@@ -448,6 +448,7 @@ export default function LogsPage({ dataset = null }) {
                       {filteredUploads.map((e, idx) => {
                         const isReport = e.kind === 'report';
                         const isAnomaly = e.kind === 'anomaly';
+                        const isUploadAnomaly = isAnomaly && (e.anomalyType === 'upload-outliers' || e.scope === 'upload');
                         const isResolvedAnomaly = isAnomaly && (e.resolved || Number(e.status) < 400);
                         const sizeLabel = fmtBytes(e.size);
                         const rowClass = isAnomaly
@@ -464,7 +465,9 @@ export default function LogsPage({ dataset = null }) {
                                 {isReport
                                   ? 'Выгрузка отчёта'
                                   : isAnomaly
-                                    ? (isResolvedAnomaly ? 'Аномалия устранена' : 'Аномалия 0%')
+                                    ? (isResolvedAnomaly
+                                      ? 'Аномалия устранена'
+                                      : (isUploadAnomaly ? 'Аномалия загрузки' : 'Аномалия 0%'))
                                     : 'Загрузка данных'}
                               </Badge>
                             </td>
