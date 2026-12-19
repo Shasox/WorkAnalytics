@@ -11,7 +11,7 @@
  *     и значения всех показателей МПСП по каждому сотруднику.
  *
  * FG: цель «не менее 90» (90 включительно) — 100%; 80 <= FG < 90 — 50%;
- * FG < 80 — 0%. CSAT: порог > 4,5.
+ * FG < 80 — 0%. CSAT: порог ≥ 4,5 (4,5 включительно).
  */
 
 // Чатовые показатели детализации, по которым открывается список проблемных
@@ -115,18 +115,18 @@ export function averageMpspScopes(dayScopes = []) {
         case 'iteration':
         case 'reaction':
         case 'iterations':
-          detailLabel = `${prefix}${metRounded} из ${countRounded} сессий ${base.targetLabel}`;
+          detailLabel = `${prefix}${metRounded} из ${countRounded} сессий`;
           break;
         case 'resumed':
         case 'escalation':
-          detailLabel = `${prefix}${metRounded} из ${countRounded} поступивших уникальных чатов`;
+          detailLabel = `${prefix}${metRounded} из ${countRounded} уник.чатов`;
           break;
         case 'fg':
           detailLabel = `${prefix}${metRounded} из ${countRounded} сотрудников с FG ≥ ${base.threshold ?? DEFAULT_FG_THRESHOLD}`
             + (partialRounded ? `, ещё ${partialRounded} с FG ${base.partialMin ?? DEFAULT_FG_PARTIAL_MIN}–${base.threshold ?? DEFAULT_FG_THRESHOLD} (50%)` : '');
           break;
         case 'csat':
-          detailLabel = `${prefix}${metRounded} из ${countRounded} сотрудников с CSAT > 4,5`;
+          detailLabel = `${prefix}${metRounded} из ${countRounded} сотрудников`;
           break;
         default:
           detailLabel = `среднее за ${daysCount} дн.`;
@@ -332,14 +332,14 @@ export function buildMpspDetailRows(dayScopes = []) {
       }
       const csatCell = entry.perIndicator.get('csat');
       if (csat != null) {
-        const coeff = csat > csatThreshold ? 1 : 0;
+        const coeff = csat >= csatThreshold ? 1 : 0;
         const cell = csatCell || { counts: [], mets: [], actuals: [], achievements: [], values: [] };
         cell.values.push(csat);
         cell.achievements.push(coeff);
         if (!csatCell) entry.perIndicator.set('csat', cell);
       }
 
-      const csatMetDay = csat != null && csat > csatThreshold;
+      const csatMetDay = csat != null && csat >= csatThreshold;
       const fgCoeffDay = fg == null ? 0 : fgCoefficient(fg, fgThreshold, fgPartialMin);
       const fgEarned = fgCount > 0 ? (fgWeight / fgCount) * fgCoeffDay : 0;
       const fgPotential = fg != null && fgCount > 0 ? fgWeight / fgCount : 0;
@@ -359,7 +359,7 @@ export function buildMpspDetailRows(dayScopes = []) {
       const loss = entry.lossSum / totalDays;
       const earned = entry.earnedSum / totalDays;
       const fgProblem = fg != null && fg < fgThreshold;
-      const csatProblem = csat != null && csat <= csatThreshold;
+      const csatProblem = csat != null && csat < csatThreshold;
 
       const indicators = indicatorDefs.map((def) => {
         const isChatKey = CHAT_DETAIL_KEYS.has(def.key);
@@ -394,7 +394,7 @@ export function buildMpspDetailRows(dayScopes = []) {
 
         if (def.key === 'csat') {
           const valueRaw = average(cell.values);
-          const met = valueRaw != null && valueRaw > csatThreshold;
+          const met = valueRaw != null && valueRaw >= csatThreshold;
           return {
             key: def.key,
             title: def.title,
@@ -402,7 +402,7 @@ export function buildMpspDetailRows(dayScopes = []) {
             targetLabel: def.targetLabel,
             valueRaw,
             valueText: fmtScore(valueRaw),
-            detailLabel: `цель > ${fmtScore(csatThreshold)}`,
+            detailLabel: `цель ≥ ${fmtScore(csatThreshold)}`,
             actualPct: valueRaw,
             achievementPct,
             tone: met ? 'good' : 'bad',
@@ -418,8 +418,8 @@ export function buildMpspDetailRows(dayScopes = []) {
         const problem = achievementAvg < 0.999;
         const tone = achievementAvg >= 0.999 ? 'good' : achievementAvg > 0 ? 'warn' : 'bad';
         const detailLabel = def.scoring === 'target_ratio'
-          ? `${Math.round(metAvg)} из ${Math.round(countAvg)} поступивших уникальных чатов`
-          : `${Math.round(metAvg)} из ${Math.round(countAvg)} сессий ${def.targetLabel}`;
+          ? `${Math.round(metAvg)} из ${Math.round(countAvg)} уник.чатов`
+          : `${Math.round(metAvg)} из ${Math.round(countAvg)} сессий`;
         return {
           key: def.key,
           title: def.title,
@@ -447,7 +447,7 @@ export function buildMpspDetailRows(dayScopes = []) {
         fgStatus,
         fgMet: fg == null ? null : fgStatus === 'met',
         fgProblem,
-        csatMet: csat == null ? null : csat > csatThreshold,
+        csatMet: csat == null ? null : csat >= csatThreshold,
         csatProblem,
         loss,
         earned,

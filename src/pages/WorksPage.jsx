@@ -5,7 +5,6 @@ import WorkEditor from '../components/WorkEditor';
 import { fmtDate, fmtDateTime } from '../lib/format';
 import {
   WORK_INDICATOR_ORDER,
-  WORK_CHAT_INDICATOR_KEYS,
   fmtWorkFileSize,
   workIndicatorShort,
   workIndicatorTitle,
@@ -67,11 +66,10 @@ export default function WorksPage({ initialIndicator = '' }) {
   }, [works]);
 
   const filterKeys = useMemo(() => {
-    const set = new Set(WORK_CHAT_INDICATOR_KEYS);
-    for (const work of works) set.add(workIndicatorKeyOf(work));
-    const ordered = WORK_INDICATOR_ORDER.filter((key) => set.has(key));
-    const extra = [...set].filter((key) => !WORK_INDICATOR_ORDER.includes(key));
-    return [...ordered, ...extra];
+    const own = new Set();
+    for (const work of works) own.add(workIndicatorKeyOf(work));
+    const extra = [...own].filter((key) => !WORK_INDICATOR_ORDER.includes(key));
+    return [...WORK_INDICATOR_ORDER, ...extra];
   }, [works]);
 
   const filtered = useMemo(() => (
@@ -164,7 +162,7 @@ export default function WorksPage({ initialIndicator = '' }) {
             title={works.length ? 'Проработок по этому показателю нет' : 'Проработок пока нет'}
             text={works.length
               ? 'Выберите другой показатель в фильтре или создайте проработку из детализации МПСП.'
-              : 'Откройте «Сводка → МПСП → Детализация», нажмите на проблемный показатель чата (например, «Решение», «Итерации») и создайте проработку для проблемного чата.'}
+              : 'Откройте «Сводка → МПСП → Детализация», нажмите на проблемный показатель (например, «Решение», «Итерации», «FG» или «Оценка») и создайте проработку для проблемного чата или оценки.'}
           />
         ) : (
           <div className="works-list">
@@ -179,6 +177,7 @@ export default function WorksPage({ initialIndicator = '' }) {
                 chat.day ? fmtDate(chat.day) : null,
                 chat.channel || null,
               ].filter(Boolean);
+              const contextLinks = Array.isArray(work.contextLinks) ? work.contextLinks : [];
               const isEditing = editingId === work.id;
               return (
                 <article className={`work-item ${isEditing ? 'is-editing' : ''}`} key={work.id}>
@@ -210,14 +209,27 @@ export default function WorksPage({ initialIndicator = '' }) {
                     </div>
                   </div>
 
-                  {(chatBits.length || chat.chatUrl) ? (
+                  {(chatBits.length || chat.chatUrl || contextLinks.length) ? (
                     <div className="work-item-context">
-                      <span className="work-context-main">{chatBits.join(' · ') || 'Чат'}</span>
+                      {chatBits.length ? (
+                        <span className="work-context-main">{chatBits.join(' · ')}</span>
+                      ) : null}
                       {chat.chatUrl ? (
                         <a href={chat.chatUrl} target="_blank" rel="noopener noreferrer">
                           Открыть чат
                         </a>
                       ) : null}
+                      {contextLinks.map((link, linkIndex) => (
+                        <a
+                          key={link.id || link.url || linkIndex}
+                          href={link.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={link.url}
+                        >
+                          {link.title || 'Открыть'}
+                        </a>
+                      ))}
                     </div>
                   ) : null}
 

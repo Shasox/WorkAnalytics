@@ -188,7 +188,7 @@ export default function LogsPage({ dataset = null }) {
         fgMet: fgValues.filter((value) => value >= 90).length,
         fgPartial: fgValues.filter((value) => value >= 80 && value < 90).length,
         csatCount: csatValues.length,
-        csatMet: csatValues.filter((value) => value > 4.5).length,
+        csatMet: csatValues.filter((value) => value >= 4.5).length,
       };
     });
   }, [mpspKpi]);
@@ -514,7 +514,7 @@ export default function LogsPage({ dataset = null }) {
                     </b>
                   </div>
                   <div className="logs-mpsp-stat">
-                    <span>CSAT &gt; 4,5</span>
+                    <span>CSAT ≥ 4,5</span>
                     <b>
                       {`${fmtNum(mpspKpi.stats?.csat?.met ?? 0)} из ${fmtNum(mpspKpi.stats?.csat?.count ?? 0)}`}
                     </b>
@@ -539,7 +539,7 @@ export default function LogsPage({ dataset = null }) {
                           <th className="num">FG ≥ 90</th>
                           <th className="num">FG 80–90</th>
                           <th className="num">FG &lt; 80</th>
-                          <th className="num">CSAT &gt; 4,5</th>
+                          <th className="num">CSAT ≥ 4,5</th>
                         </tr>
                       </thead>
                       <tbody>

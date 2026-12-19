@@ -210,7 +210,7 @@ function EmployeeCardModal({ dataset, bundle, employee, group, kpiSnap, onClose 
   const kpiCsatValue = kpiEmployee?.csat;
   const kpiFgLevel = fgLevelOf(kpiFgValue, kpiFgThreshold, kpiFgPartialMin);
   const kpiCsatMet = kpiCsatValue != null && Number.isFinite(Number(kpiCsatValue))
-    ? Number(kpiCsatValue) > kpiCsatThreshold
+    ? Number(kpiCsatValue) >= kpiCsatThreshold
     : null;
 
   return (
@@ -423,7 +423,7 @@ function EmployeeCardModal({ dataset, bundle, employee, group, kpiSnap, onClose 
                 </div>
                 <div className="emp-kpi-highlight-value">{fmtKpiValue(kpiCsatValue)}</div>
                 <div className="emp-kpi-highlight-target">
-                  Цель: CSAT &gt; {fmtKpiValue(kpiCsatThreshold)}
+                  Цель: CSAT ≥ {fmtKpiValue(kpiCsatThreshold)}
                 </div>
               </div>
             </div>
@@ -801,7 +801,7 @@ export default function EmployeesPage({ dataset }) {
                   const kpiEmployee = kpiSnap ? findKpiEmployee(kpiSnap, emp) : null;
                   const kpiFgLevel = fgLevelOf(kpiEmployee?.fg, kpiFgThreshold, kpiFgPartialMin);
                   const kpiCsatMet = kpiEmployee?.csat != null && Number.isFinite(Number(kpiEmployee.csat))
-                    ? Number(kpiEmployee.csat) > kpiCsatThreshold
+                    ? Number(kpiEmployee.csat) >= kpiCsatThreshold
                     : null;
                   return (
                     <button

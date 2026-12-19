@@ -15,9 +15,9 @@
  * запрашивается страница группы, а исходный корень восстанавливается в finally.
  *
  * FG считается с частичным зачётом: цель «не менее 90» (90 включительно) —
- * 100%; 80 <= FG < 90 — 50%; FG < 80 — 0%. CSAT — порог > 4,5.
+ * 100%; 80 <= FG < 90 — 50%; FG < 80 — 0%. CSAT — цель ≥ 4,5 (включая 4,5).
  *
- * Дополнительно для проблемных сотрудников (FG < 90, CSAT <= 4,5) через
+ * Дополнительно для проблемных сотрудников (FG < 90, CSAT < 4,5) через
  * KPIAgg.Detail загружаются:
  *   - проблемные аудиты FG (балл < 90): дата, номер, балл, ссылка на аудит
  *     (https://online.saby.ru/doc/<uuid>) и ссылка на чат из «Дополнительных
@@ -206,17 +206,17 @@ export function isFgProblem(value) {
 export function csatAchievement(value) {
   const n = numericValue(value);
   if (n == null) return null;
-  return n > KPI_CSAT_THRESHOLD ? 1 : 0;
+  return n >= KPI_CSAT_THRESHOLD ? 1 : 0;
 }
 
 export function isCsatMet(value) {
   const n = numericValue(value);
-  return n != null && n > KPI_CSAT_THRESHOLD;
+  return n != null && n >= KPI_CSAT_THRESHOLD;
 }
 
 export function isCsatProblem(value) {
   const n = numericValue(value);
-  return n != null && n <= KPI_CSAT_THRESHOLD;
+  return n != null && n < KPI_CSAT_THRESHOLD;
 }
 
 /** Есть ли у сотрудника хоть одно числовое значение KPI (FG, CSAT или доп. показатель). */
@@ -432,7 +432,7 @@ export function parseKpiEmployeesHtml(html, { allowEmpty = false } = {}) {
 
 /**
  * Сводка FG/CSAT по сотрудникам. FG — с частичным зачётом: >= 90 → 100%,
- * 80–90 → 50%, < 80 → 0%. CSAT — доля сотрудников с оценкой > 4,5.
+ * 80–90 → 50%, < 80 → 0%. CSAT — доля сотрудников с оценкой ≥ 4,5.
  */
 export function summarizeKpiEmployees(employees) {
   const list = Array.isArray(employees) ? employees : [];
@@ -448,7 +448,7 @@ export function summarizeKpiEmployees(employees) {
   const fgPartial = fgRows.filter((r) => r.achievement > 0 && r.achievement < 1).length;
   const fgBelow = fgRows.length - fgMet - fgPartial;
   const fgAchieved = fgRows.reduce((sum, r) => sum + r.achievement, 0);
-  const csatMet = csatValues.filter((v) => v > KPI_CSAT_THRESHOLD).length;
+  const csatMet = csatValues.filter((v) => v >= KPI_CSAT_THRESHOLD).length;
 
   return {
     total: list.length,
@@ -997,7 +997,7 @@ async function fetchEmployeeFgAudits(cookieHeader, employee, { departmentId, per
 }
 
 /**
- * Проблемные оценки CSAT сотрудника (CSAT <= 4,5): низкие оценки 1–4 по дням
+ * Проблемные оценки CSAT сотрудника (CSAT < 4,5): низкие оценки 1–4 по дням
  * (из дочерних KPI 9369–9372) и сводка количеств оценок 1–5 + негативов (8751).
  */
 async function fetchEmployeeCsatProblems(cookieHeader, employee, { departmentId, period }) {
@@ -1400,7 +1400,7 @@ export async function syncKpiFromSaby({
       `FG ≥ ${fg.threshold} — ${fg.met} из ${fg.count}` +
       `${fg.partial ? `, частично 80–90 — ${fg.partial}` : ''}` +
       `${fg.share != null ? ` (${fg.share}%, ср. достижение ${String(fg.achievementShare ?? '').replace('.', ',')}%)` : ''}, ` +
-      `CSAT > ${String(csat.threshold).replace('.', ',')} — ${csat.met} из ${csat.count}` +
+      `CSAT ≥ ${String(csat.threshold).replace('.', ',')} — ${csat.met} из ${csat.count}` +
       `${csat.share != null ? ` (${csat.share}%)` : ''}; период ${snapshot.period?.dateStart}…${snapshot.period?.dateEnd}`,
     );
   }

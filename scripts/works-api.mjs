@@ -82,6 +82,22 @@ function cleanAttachments(list) {
   return result;
 }
 
+function cleanContextLinks(list) {
+  const result = [];
+  for (const item of Array.isArray(list) ? list : []) {
+    const title = cleanText(item?.title, 200) || 'Открыть';
+    const url = normalizeUrl(item?.url);
+    if (!url || !isHttpUrl(url)) continue;
+    if (result.some((link) => link.url === url)) continue;
+    result.push({
+      id: `ctx-${result.length + 1}-${crypto.randomBytes(2).toString('hex')}`,
+      title,
+      url,
+    });
+  }
+  return result;
+}
+
 function cleanChatInfo(chat) {
   const source = chat && typeof chat === 'object' ? chat : {};
   const chatUrl = normalizeUrl(source.chatUrl);
@@ -165,6 +181,7 @@ export function createWork(body) {
     employeeName: cleanText(source.employeeName, 200),
     groupName: cleanText(source.groupName, 200) || null,
     chat: cleanChatInfo(source.chat),
+    contextLinks: cleanContextLinks(source.contextLinks),
     ...cleanWorkFields(source, { partial: false }),
   };
   const store = readWorks();

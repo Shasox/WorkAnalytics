@@ -77,7 +77,7 @@ const MPSP_CHIP_TITLES = {
   solution: 'Решение',
   iteration: 'Итерации',
   reaction: 'Реакции',
-  resumed: 'Возвраты',
+  resumed: 'Реопены',
   iterations: 'Итераций',
   escalation: 'Эскалация 2л',
   fg: 'FG',
@@ -136,6 +136,16 @@ function problemChatMetric(key, chat, targetLabel = '') {
   }
 }
 
+function chatCountWord(count) {
+  const n = Math.abs(Number(count) || 0);
+  const mod100 = n % 100;
+  const mod10 = n % 10;
+  if (mod100 > 10 && mod100 < 20) return 'чатов';
+  if (mod10 === 1) return 'чат';
+  if (mod10 >= 2 && mod10 <= 4) return 'чата';
+  return 'чатов';
+}
+
 function problemChatBadge(key, chat) {
   switch (key) {
     case 'solution':
@@ -147,7 +157,7 @@ function problemChatBadge(key, chat) {
     case 'iterations':
       return { text: String(chat?.iterationsCount ?? '—'), title: `Количество итераций: ${chat?.iterationsCount ?? '—'}`, wide: false };
     case 'resumed':
-      return { text: 'возврат', title: 'Чат возобновлялся', wide: true };
+      return { text: 'реопен', title: 'Чат возобновлялся (реопен)', wide: true };
     case 'escalation':
       return { text: '2л', title: 'Эскалация на 2-ю линию', wide: false };
     default:
@@ -284,12 +294,300 @@ function ProblemChatWorkItem({
   );
 }
 
+/** Базовые поля проработки из контекста показателя/сотрудника/периода. */
+function workBasePayload(meta) {
+  return {
+    indicatorKey: meta.indicatorKey,
+    indicatorTitle: meta.indicatorTitle,
+    indicatorShort: meta.indicatorShort,
+    targetLabel: meta.targetLabel || '',
+    indicatorValue: meta.indicatorValue || '',
+    indicatorDetail: meta.indicatorDetail || '',
+    periodLabel: meta.periodLabel || '',
+    employeeId: meta.employeeId != null ? String(meta.employeeId) : null,
+    employeeName: meta.employeeName,
+    groupName: meta.groupName || null,
+  };
+}
+
+/** Сохранение проработки в «Задачи → Проработки» (POST /api/works). */
+function useMpspWorkSaver(payload) {
+  const [expanded, setExpanded] = useState(false);
+  const [savedWork, setSavedWork] = useState(null);
+  const handleSave = async (draft) => {
+    const res = await fetch('/api/works', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...payload,
+        reason: draft.reason,
+        measure: draft.measure,
+        links: draft.links,
+        attachments: draft.attachments,
+      }),
+    });
+    let json = null;
+    try { json = await res.json(); } catch { /* ignore */ }
+    if (!res.ok || !json?.ok || !json?.work) {
+      throw new Error(json?.error || `Не удалось сохранить проработку (HTTP ${res.status})`);
+    }
+    setSavedWork(json.work);
+    setExpanded(false);
+    return json.work;
+  };
+  return { expanded, setExpanded, savedWork, handleSave };
+}
+
+function MpspWorkToggle({ expanded, onToggle }) {
+  return (
+    <button
+      type="button"
+      className={`mpsp-work-toggle ${expanded ? 'is-active' : ''}`}
+      onClick={onToggle}
+      aria-expanded={expanded}
+    >
+      Проработка
+    </button>
+  );
+}
+
+function MpspWorkExtras({ meta, expanded, setExpanded, savedWork, handleSave }) {
+  return (
+    <>
+      {savedWork && !expanded ? (
+        <div className="mpsp-work-saved">
+          <span>Проработка сохранена</span>
+          {meta.onOpenWorks ? (
+            <button type="button" className="mpsp-work-link-btn" onClick={meta.onOpenWorks}>
+              Открыть «Задачи → Проработки»
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {expanded ? (
+        <div className="mpsp-work-panel">
+          <WorkEditor
+            initial={savedWork ? {
+              reason: savedWork.reason,
+              measure: savedWork.measure,
+              links: savedWork.links,
+              attachments: savedWork.attachments,
+            } : null}
+            onSave={handleSave}
+            onCancel={() => setExpanded(false)}
+            saveLabel="Сохранить проработку"
+          />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** Проблемный аудит FG с кнопкой «Проработка» (Задачи → Проработки). */
+function FgAuditWorkItem({ audit, meta }) {
+  const score = Number(audit.score);
+  const scoreClass = Number.isFinite(score) && score >= 80 ? 'is-warn' : 'is-bad';
+  const contextLinks = [
+    audit.auditUrl ? { title: 'Открыть аудит', url: audit.auditUrl } : null,
+    audit.chatUrl ? { title: 'Открыть чат', url: audit.chatUrl } : null,
+    audit.recordingUrl ? { title: 'Открыть звонок', url: audit.recordingUrl } : null,
+    audit.requestUrl ? { title: 'Обращение', url: audit.requestUrl } : null,
+  ].filter(Boolean);
+  const kindLabel = audit.kind === 'call' ? 'аудит звонка' : 'аудит чата';
+  const metricText = `Аудит FG: балл ${fmtMpspKpiValue(audit.score)}`
+    + `${audit.regulation ? ` · ${audit.regulation}` : ''}`
+    + `${audit.docNumber ? ` · № ${audit.docNumber}` : ''}`
+    + `${audit.date ? ` · ${fmtDate(audit.date)}` : ''}`;
+  const { expanded, setExpanded, savedWork, handleSave } = useMpspWorkSaver({
+    ...workBasePayload(meta),
+    metricText,
+    chat: {
+      day: audit.date || null,
+      channel: audit.regulation || kindLabel,
+      chatUrl: null,
+    },
+    contextLinks,
+  });
+  return (
+    <div className={`mpsp-drill-item is-work-item ${expanded ? 'is-expanded' : ''}`}>
+      <div className="mpsp-drill-item-main">
+        <span
+          className={`mpsp-drill-score ${scoreClass}`}
+          title={`Балл FG: ${fmtMpspKpiValue(audit.score)}`}
+        >
+          {fmtMpspKpiValue(audit.score)}
+        </span>
+        <div className="mpsp-drill-item-text">
+          <div className="mpsp-drill-item-title">
+            {audit.regulation || (audit.kind === 'call' ? 'Аудит звонка в ТП' : 'Аудит чата в ТП')}
+            {audit.docNumber ? ` · № ${audit.docNumber}` : ''}
+          </div>
+          <div className="mpsp-drill-item-sub">
+            <span>{audit.date ? fmtDate(audit.date) : 'дата не указана'}</span>
+            <span>{kindLabel}</span>
+            {audit.auditType ? <span>{audit.auditType}</span> : null}
+            {audit.sumScore != null ? (
+              <span>сумма баллов {fmtMpspKpiValue(audit.sumScore)}</span>
+            ) : null}
+            <span>балл FG {fmtMpspKpiValue(audit.score)}</span>
+          </div>
+        </div>
+      </div>
+      <div className="mpsp-drill-links">
+        {audit.auditUrl ? (
+          <a href={audit.auditUrl} target="_blank" rel="noopener noreferrer">
+            Открыть аудит
+          </a>
+        ) : null}
+        {audit.chatUrl ? (
+          <a href={audit.chatUrl} target="_blank" rel="noopener noreferrer">
+            Открыть чат
+          </a>
+        ) : null}
+        {audit.recordingUrl ? (
+          <a href={audit.recordingUrl} target="_blank" rel="noopener noreferrer">
+            Открыть звонок
+          </a>
+        ) : null}
+        {audit.requestUrl ? (
+          <a href={audit.requestUrl} target="_blank" rel="noopener noreferrer">
+            Обращение
+          </a>
+        ) : null}
+        {!audit.auditUrl && !audit.chatUrl && !audit.recordingUrl && !audit.requestUrl ? (
+          <span className="mpsp-drill-no-link">ссылки не загружены</span>
+        ) : null}
+        <MpspWorkToggle expanded={expanded} onToggle={() => setExpanded((prev) => !prev)} />
+      </div>
+      <MpspWorkExtras
+        meta={meta}
+        expanded={expanded}
+        setExpanded={setExpanded}
+        savedWork={savedWork}
+        handleSave={handleSave}
+      />
+    </div>
+  );
+}
+
+/** Низкая оценка CSAT (1–4) по дню с кнопкой «Проработка». */
+function CsatRatingWorkItem({ item, meta, csatThreshold }) {
+  const itemChats = Array.isArray(item.chats) ? item.chats : [];
+  const firstComment = itemChats.find((chat) => chat?.comment)?.comment || null;
+  const contextLinks = itemChats
+    .filter((chat) => chat?.url)
+    .map((chat, index) => ({
+      title: itemChats.length > 1 ? `Чат ${index + 1}` : 'Открыть чат',
+      url: chat.url,
+    }));
+  const metricText = `Оценка клиента «${item.rating}» — ${fmtMpspKpiValue(item.count)} `
+    + `${chatCountWord(item.count)}`
+    + `${item.date ? ` · ${fmtDate(item.date)}` : ''}`
+    + `${firstComment ? ` · комментарий клиента: ${firstComment}` : ''}`;
+  const { expanded, setExpanded, savedWork, handleSave } = useMpspWorkSaver({
+    ...workBasePayload(meta),
+    metricText,
+    chat: {
+      day: item.date || null,
+      channel: null,
+      chatUrl: null,
+    },
+    contextLinks,
+  });
+  return (
+    <div className={`mpsp-drill-item is-work-item ${expanded ? 'is-expanded' : ''}`}>
+      <div className="mpsp-drill-item-main">
+        <span
+          className={`mpsp-drill-score ${Number(item.rating) <= 2 ? 'is-bad' : 'is-warn'}`}
+          title={`Оценка клиента: ${item.rating}`}
+        >
+          {item.rating}
+        </span>
+        <div className="mpsp-drill-item-text">
+          <div className="mpsp-drill-item-title">
+            Оценка «{item.rating}» — {fmtMpspKpiValue(item.count)}{' '}
+            {chatCountWord(item.count)}
+          </div>
+          <div className="mpsp-drill-item-sub">
+            <span>{item.date ? fmtDate(item.date) : 'дата не указана'}</span>
+            <span>ниже цели CSAT ≥ {fmtMpspKpiValue(csatThreshold)}</span>
+            {firstComment ? <span>комментарий клиента: {firstComment}</span> : null}
+          </div>
+        </div>
+      </div>
+      <div className="mpsp-drill-links">
+        {itemChats.map((chat, chatIndex) => (chat?.url ? (
+          <a
+            key={chat.uuid || `${item.date}-${item.rating}-${chatIndex}`}
+            href={chat.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={chat.comment ? `Комментарий клиента: ${chat.comment}` : chat.url}
+          >
+            {itemChats.length > 1 ? `Чат ${chatIndex + 1}` : 'Открыть чат'}
+          </a>
+        ) : null))}
+        <MpspWorkToggle expanded={expanded} onToggle={() => setExpanded((prev) => !prev)} />
+      </div>
+      <MpspWorkExtras
+        meta={meta}
+        expanded={expanded}
+        setExpanded={setExpanded}
+        savedWork={savedWork}
+        handleSave={handleSave}
+      />
+    </div>
+  );
+}
+
+/** Подтверждённый негатив CSAT с кнопкой «Проработка». */
+function CsatNegativeWorkItem({ meta, negatives }) {
+  const metricText = `Подтверждённый негатив — снижение CSAT на 1 · негативов: ${fmtMpspKpiValue(negatives)}`;
+  const { expanded, setExpanded, savedWork, handleSave } = useMpspWorkSaver({
+    ...workBasePayload(meta),
+    metricText,
+    chat: {},
+    contextLinks: [],
+  });
+  return (
+    <div className={`mpsp-drill-item is-work-item ${expanded ? 'is-expanded' : ''}`}>
+      <div className="mpsp-drill-item-main">
+        <span
+          className="mpsp-drill-score is-bad"
+          title="Подтверждённый негатив снижает оценку клиента на 1"
+        >
+          −1
+        </span>
+        <div className="mpsp-drill-item-text">
+          <div className="mpsp-drill-item-title">
+            Подтверждённый негатив — снижение CSAT на 1
+          </div>
+          <div className="mpsp-drill-item-sub">
+            <span>негативов: {fmtMpspKpiValue(negatives)}</span>
+            <span>подневная разбивка негативов в KPI-схеме Saby не загружается</span>
+          </div>
+        </div>
+      </div>
+      <div className="mpsp-drill-links">
+        <MpspWorkToggle expanded={expanded} onToggle={() => setExpanded((prev) => !prev)} />
+      </div>
+      <MpspWorkExtras
+        meta={meta}
+        expanded={expanded}
+        setExpanded={setExpanded}
+        savedWork={savedWork}
+        handleSave={handleSave}
+      />
+    </div>
+  );
+}
+
 /**
  * Модальное окно проблемных показателей сотрудника из детализации:
  *   FG   — перечень проблемных аудитов (балл < 90): дата, балл, ссылки на
  *          аудит в Saby и на чат из «Дополнительных полей» карточки аудита;
  *   CSAT — низкие оценки (1–4) по дням и сводка количеств оценок/негативов;
- *   чатовые показатели (Решение, Итерации, Реакции, Возобновлённые,
+ *   чатовые показатели (Решение, Итерации, Реакции, Реопены,
  *   Количество итераций, Эскалация на 2л) — проблемные чаты сотрудника
  *   с переходом в чат и формой «Проработка».
  */
@@ -311,12 +609,26 @@ function MpspDrillModal({
   const isFg = drill.kind === 'fg';
   const isCsat = drill.kind === 'csat';
   const isChat = !isFg && !isCsat;
+  const indicatorKey = drill.kind;
   const chatIndicatorKey = isChat ? drill.kind : null;
-  const chatIndicatorTitle = indicatorDef?.title || indicator?.title || chatIndicatorKey || '';
-  const chatIndicatorShort = MPSP_FILTER_TITLES[chatIndicatorKey] || chatIndicatorTitle;
+  const chatIndicatorTitle = indicatorDef?.title || indicator?.title || indicatorKey || '';
+  const chatIndicatorShort = MPSP_FILTER_TITLES[indicatorKey] || chatIndicatorTitle;
   const chatList = chatIndicatorKey && Array.isArray(row?.problemChats?.[chatIndicatorKey])
     ? row.problemChats[chatIndicatorKey]
     : [];
+  const workMeta = {
+    indicatorKey,
+    indicatorTitle: chatIndicatorTitle,
+    indicatorShort: chatIndicatorShort,
+    targetLabel: indicator?.targetLabel || indicatorDef?.targetLabel || '',
+    indicatorValue: indicator?.valueText || '',
+    indicatorDetail: indicator?.detailLabel || '',
+    periodLabel: periodLabel || '',
+    employeeId: row?.id ?? drill.employeeId,
+    employeeName: drill.employeeName,
+    groupName: row?.groupName || employee?.groupName || null,
+    onOpenWorks: onNavigate ? () => onNavigate('works', { indicator: indicatorKey }) : null,
+  };
   const audits = Array.isArray(employee?.fgAudits) ? employee.fgAudits : [];
   const lowRatings = Array.isArray(employee?.csatLowRatings) ? employee.csatLowRatings : [];
   const counts = employee?.csatRatingCounts || null;
@@ -336,7 +648,7 @@ function MpspDrillModal({
     ? `FG ${fmtMpspKpiValue(employee?.fg)} · цель ≥ ${fmtMpspKpiValue(fgThreshold)} (80–90 — зачёт 50%)`
     : isChat
       ? `${chatIndicatorTitle}: ${indicator?.valueText || '—'} · цель ${indicator?.targetLabel || indicatorDef?.targetLabel || '—'}`
-      : `CSAT ${fmtMpspKpiValue(employee?.csat)} · цель > ${fmtMpspKpiValue(csatThreshold)}`;
+      : `CSAT ${fmtMpspKpiValue(employee?.csat)} · цель ≥ ${fmtMpspKpiValue(csatThreshold)}`;
 
   return (
     <div
@@ -419,65 +731,13 @@ function MpspDrillModal({
                 Аудиты с баллом ниже цели (FG &lt; {fmtMpspKpiValue(fgThreshold)}) — {audits.length}
               </div>
               <div className="mpsp-drill-list">
-                {audits.map((audit, index) => {
-                  const score = Number(audit.score);
-                  const scoreClass = Number.isFinite(score) && score >= 80 ? 'is-warn' : 'is-bad';
-                  return (
-                    <div
-                      className="mpsp-drill-item"
-                      key={`${audit.uuid || audit.docId || audit.docNumber || index}`}
-                    >
-                      <div className="mpsp-drill-item-main">
-                        <span
-                          className={`mpsp-drill-score ${scoreClass}`}
-                          title={`Балл FG: ${fmtMpspKpiValue(audit.score)}`}
-                        >
-                          {fmtMpspKpiValue(audit.score)}
-                        </span>
-                        <div className="mpsp-drill-item-text">
-                          <div className="mpsp-drill-item-title">
-                            {audit.regulation || (audit.kind === 'call' ? 'Аудит звонка в ТП' : 'Аудит чата в ТП')}
-                            {audit.docNumber ? ` · № ${audit.docNumber}` : ''}
-                          </div>
-                          <div className="mpsp-drill-item-sub">
-                            <span>{audit.date ? fmtDate(audit.date) : 'дата не указана'}</span>
-                            {audit.kind === 'call' ? <span>аудит звонка</span> : <span>аудит чата</span>}
-                            {audit.auditType ? <span>{audit.auditType}</span> : null}
-                            {audit.sumScore != null ? (
-                              <span>сумма баллов {fmtMpspKpiValue(audit.sumScore)}</span>
-                            ) : null}
-                            <span>балл FG {fmtMpspKpiValue(audit.score)}</span>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="mpsp-drill-links">
-                        {audit.auditUrl ? (
-                          <a href={audit.auditUrl} target="_blank" rel="noopener noreferrer">
-                            Открыть аудит
-                          </a>
-                        ) : null}
-                        {audit.chatUrl ? (
-                          <a href={audit.chatUrl} target="_blank" rel="noopener noreferrer">
-                            Открыть чат
-                          </a>
-                        ) : null}
-                        {audit.recordingUrl ? (
-                          <a href={audit.recordingUrl} target="_blank" rel="noopener noreferrer">
-                            Открыть звонок
-                          </a>
-                        ) : null}
-                        {audit.requestUrl ? (
-                          <a href={audit.requestUrl} target="_blank" rel="noopener noreferrer">
-                            Обращение
-                          </a>
-                        ) : null}
-                        {!audit.auditUrl && !audit.chatUrl && !audit.recordingUrl && !audit.requestUrl ? (
-                          <span className="mpsp-drill-no-link">ссылки не загружены</span>
-                        ) : null}
-                      </div>
-                    </div>
-                  );
-                })}
+                {audits.map((audit, index) => (
+                  <FgAuditWorkItem
+                    key={`${audit.uuid || audit.docId || audit.docNumber || index}`}
+                    audit={audit}
+                    meta={workMeta}
+                  />
+                ))}
               </div>
             </>
           ) : (
@@ -517,75 +777,20 @@ function MpspDrillModal({
             {lowRatings.length || negatives > 0 ? (
               <>
                 <div className="mpsp-drill-caption">
-                  Оценки ниже цели (оценка ≤ 4 при цели CSAT &gt; {fmtMpspKpiValue(csatThreshold)}): чатов — {lowChatsTotal}
+                  Оценки ниже цели (оценка ≤ 4 при цели CSAT ≥ {fmtMpspKpiValue(csatThreshold)}): чатов — {lowChatsTotal}
                   {negatives > 0 ? ` · подтверждённых негативов: ${fmtMpspKpiValue(negatives)}` : ''}
                 </div>
                 <div className="mpsp-drill-list">
-                  {lowRatings.map((item, index) => {
-                    const itemChats = Array.isArray(item.chats) ? item.chats : [];
-                    const firstComment = itemChats.find((chat) => chat?.comment)?.comment || null;
-                    return (
-                      <div
-                        className="mpsp-drill-item"
-                        key={`${item.rating}-${item.date}-${index}`}
-                      >
-                        <div className="mpsp-drill-item-main">
-                          <span
-                            className={`mpsp-drill-score ${Number(item.rating) <= 2 ? 'is-bad' : 'is-warn'}`}
-                            title={`Оценка клиента: ${item.rating}`}
-                          >
-                            {item.rating}
-                          </span>
-                          <div className="mpsp-drill-item-text">
-                            <div className="mpsp-drill-item-title">
-                              Оценка «{item.rating}» — {fmtMpspKpiValue(item.count)}{' '}
-                              {Number(item.count) === 1 ? 'чат' : 'чатов'}
-                            </div>
-                            <div className="mpsp-drill-item-sub">
-                              <span>{item.date ? fmtDate(item.date) : 'дата не указана'}</span>
-                              <span>ниже цели CSAT &gt; {fmtMpspKpiValue(csatThreshold)}</span>
-                              {firstComment ? <span>комментарий клиента: {firstComment}</span> : null}
-                            </div>
-                          </div>
-                        </div>
-                        {itemChats.some((chat) => chat?.url) ? (
-                          <div className="mpsp-drill-links">
-                            {itemChats.map((chat, chatIndex) => (chat?.url ? (
-                              <a
-                                key={chat.uuid || `${item.date}-${item.rating}-${chatIndex}`}
-                                href={chat.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title={chat.comment ? `Комментарий клиента: ${chat.comment}` : chat.url}
-                              >
-                                {itemChats.length > 1 ? `Чат ${chatIndex + 1}` : 'Открыть чат'}
-                              </a>
-                            ) : null))}
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
+                  {lowRatings.map((item, index) => (
+                    <CsatRatingWorkItem
+                      key={`${item.rating}-${item.date}-${index}`}
+                      item={item}
+                      meta={workMeta}
+                      csatThreshold={csatThreshold}
+                    />
+                  ))}
                   {negatives > 0 ? (
-                    <div className="mpsp-drill-item">
-                      <div className="mpsp-drill-item-main">
-                        <span
-                          className="mpsp-drill-score is-bad"
-                          title="Подтверждённый негатив снижает оценку клиента на 1"
-                        >
-                          −1
-                        </span>
-                        <div className="mpsp-drill-item-text">
-                          <div className="mpsp-drill-item-title">
-                            Подтверждённый негатив — снижение CSAT на 1
-                          </div>
-                          <div className="mpsp-drill-item-sub">
-                            <span>негативов: {fmtMpspKpiValue(negatives)}</span>
-                            <span>подневная разбивка негативов в KPI-схеме Saby не загружается</span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
+                    <CsatNegativeWorkItem meta={workMeta} negatives={negatives} />
                   ) : null}
                 </div>
               </>
@@ -1259,7 +1464,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
                     FG и CSAT берутся из KPI-схемы (пять групп 1л ЭДО). FG — с частичным
                     зачётом: 90 и выше — 100%, 80–90 — 50%, ниже 80 — 0%. CSAT — средняя
                     оценка клиентов; каждый подтверждённый негатив снижает оценку на 1 балл
-                    из 5, цель — выше 4,5. Снимок закрытого дня не пересчитывается при
+                    из 5, цель — не менее 4,5 (включая 4,5). Снимок закрытого дня не пересчитывается при
                     последующих обновлениях данных.
                   </p>
                   <p>
@@ -1298,7 +1503,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
                     </div>
                     <div className="mpsp-widget-values">
                       <span className="mpsp-widget-fact">{ind.factLabel}</span>
-                      <span className="mpsp-widget-target">цель {ind.targetLabel}</span>
+                      <span className="mpsp-widget-target">{ind.targetLabel}</span>
                     </div>
                     <ProgressBar value={achievementPct} color={color} height={5} />
                     <div className="mpsp-widget-foot">
@@ -1319,11 +1524,6 @@ export default function OverviewPage({ dataset, onNavigate }) {
             <details className="mpsp-detail-spoiler">
               <summary className="mpsp-detail-summary">
                 <span className="mpsp-detail-summary-title">Детализация</span>
-                <span className="mpsp-detail-summary-meta">
-                  {mpspDetailRows.length
-                    ? `сотрудников: ${mpspDetailRows.length} · снизили итог: ${mpspNegativeRows.length}`
-                    : 'нет данных'}
-                </span>
               </summary>
               <div className="mpsp-detail-body">
                 <aside className="mpsp-detail-sidebar" aria-label="Фильтры по показателям МПСП">

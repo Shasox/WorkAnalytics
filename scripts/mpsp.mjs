@@ -6,14 +6,17 @@
  *   2. Время итерации ............ 15%  цель ≤ 5 мин;  доля сессий в цели × 15
  *   3. Время реакции ............. 15%  цель ≤ 1 мин;  доля сессий в цели × 15
  *   4. Возобновлённые чаты ....... 10%  цель ≤ 5% от поступивших уникальных чатов
- *                                        за день; при превышении — 10 × (5% / факт)
+ *                                        за день; при превышении — 10 × (5% / факт).
+ *                                        В детализации реопен относится к сотруднику,
+ *                                        который консультировал клиента перед
+ *                                        возобновлением (последний ответ до реопена)
  *   5. Количество итераций ....... 15%  цель ≤ 3 итерации; доля сессий в цели × 15
  *   6. Эскалация на 2л ........... 10%  цель ≤ 5% от поступивших уникальных чатов
  *                                        за день; при превышении — 10 × (5% / факт)
  *   7. Оценка качества FG ........ 10%  средний коэффициент достижения по
  *                                        сотрудникам с оценкой × 10: FG ≥ 90 — 1,
  *                                        80 ≤ FG < 90 — 0,5, FG < 80 — 0
- *   8. Оценка клиента CSAT .......  5%  доля сотрудников с CSAT > 4,5 × 5
+ *   8. Оценка клиента CSAT .......  5%  доля сотрудников с CSAT ≥ 4,5 × 5
  *
  * Чатовые показатели считаются по chatTimings линии за закрытый день (та же
  * логика, что в KPI-карточках раздела «Чаты»: значения reactionSec/iterationSec/
@@ -41,11 +44,12 @@ import {
 
 export const MPSP_HISTORY_DIR = path.join(HISTORY_DIR, 'mpsp');
 export const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
-// Версия схемы снимка: 6 — для каждого активного сотрудника сохраняются
-// проблемные чаты по чатовым показателям (solution/iteration/reaction/
-// iterations/resumed/escalation) для детализации и создания проработок.
+// Версия схемы снимка: 7 — CSAT с целью ≥ 4,5 (включая 4,5), реопены в
+// детализации относятся к сотруднику, после которого чат был возобновлён;
+// для каждого активного сотрудника сохраняются проблемные чаты по чатовым
+// показателям (solution/iteration/reaction/iterations/resumed/escalation).
 // Снимки предыдущих версий игнорируются и пересоздаются при следующей сборке.
-export const MPSP_SCHEMA_VERSION = 6;
+export const MPSP_SCHEMA_VERSION = 7;
 export const PROBLEM_CHAT_KEYS = ['solution', 'iteration', 'reaction', 'iterations', 'resumed', 'escalation'];
 
 /** Пять групп 1-й линии ЭДО, участвующих в расчёте «1л ЭДО». */
@@ -117,7 +121,7 @@ export const MPSP_INDICATOR_DEFS = [
     key: 'fg',
     title: 'Оценка качества FG',
     weight: 10,
-    targetLabel: `не менее ${KPI_FG_THRESHOLD}`,
+    targetLabel: `≥ ${KPI_FG_THRESHOLD}`,
     scoring: 'fg',
     unit: 'сотрудников',
     threshold: KPI_FG_THRESHOLD,
@@ -128,7 +132,7 @@ export const MPSP_INDICATOR_DEFS = [
     key: 'csat',
     title: 'Оценка клиента CSAT',
     weight: 5,
-    targetLabel: `> ${String(KPI_CSAT_THRESHOLD).replace('.', ',')}`,
+    targetLabel: `≥ ${String(KPI_CSAT_THRESHOLD).replace('.', ',')}`,
     scoring: 'share',
     unit: 'сотрудников',
     threshold: KPI_CSAT_THRESHOLD,
@@ -506,7 +510,7 @@ function buildTargetRatioIndicator(def, { count, met }) {
     scoring: def.scoring,
     factLabel: hasData ? `${round1(actual * 100).toFixed(1).replace('.', ',')}%` : '—',
     detailLabel: hasData
-      ? `${met} из ${count} поступивших уникальных чатов`
+      ? `${met} из ${count} уник.чатов`
       : 'нет данных о поступивших чатах',
     actualPct: hasData ? round2(actual * 100) : null,
     achievement,
@@ -588,17 +592,140 @@ function compactProblemChat(timing, day, extra = {}) {
   };
 }
 
+const RESUMED_SESSION_START_KEYS = [
+  'sessionStartAt', 'sessionStartRaw', 'reactionStartAt', 'lineArrivalAt', 'takenAt', 'createdAt',
+];
+
+function timingLookupKey(timing) {
+  return timing?.key != null && timing.key !== '' ? `k:${timing.key}` : timing;
+}
+
+function resumedSessionKey(timing) {
+  if (timing?.session != null && timing.session !== '') return `s:${timing.session}`;
+  if (timing?.segment != null && timing.segment !== '') return `s:${timing.segment}`;
+  return 's:1';
+}
+
+function resumedSessionNum(timing) {
+  return numericOrNull(timing?.session ?? timing?.segment);
+}
+
+function resumedSessionStartMs(timing) {
+  return firstParsedMomentMs(timing, RESUMED_SESSION_START_KEYS);
+}
+
+function resumedSessionEndMs(timing) {
+  return firstParsedMomentMs(timing, [
+    'sessionEndAt', 'sessionEndRaw', 'segmentEndAt', 'segmentEndRaw',
+    'closedAt', 'lastMessageAt', 'takenAt', 'createdAt',
+  ]);
+}
+
+/**
+ * Атрибуция возобновлённых чатов (реопенов) по сотрудникам.
+ *
+ * Возобновлённым считается сегмент с флагом resumed (сессия после того, как
+ * клиент вернулся в закрытый чат). В детализации реопен относится не к тому,
+ * кто консультировал после возврата, а к тому, кто консультировал клиента и
+ * после кого чат был возобновлён — оператору последнего сегмента предыдущей
+ * сессии чата (последний ответ до реопена). Общий показатель дня при этом
+ * считает уникальные возобновлённые чаты, как и раньше.
+ *
+ * Возвращает Map: ключ тайминга возобновлённой сессии → { employeeId, group,
+ * sourceTiming } (sourceTiming — сегмент сотрудника, после которого был реопен;
+ * если предыдущего сегмента в данных нет — сам возобновлённый сегмент).
+ */
+function buildResumedAttribution(allTimings, ctx, operatorLookup = null) {
+  const result = new Map();
+  const byChat = new Map();
+  for (const t of allTimings || []) {
+    const id = String(t?.id || '');
+    if (!id) continue;
+    if (!byChat.has(id)) byChat.set(id, []);
+    byChat.get(id).push(t);
+  }
+  for (const list of byChat.values()) {
+    if (!list.some((t) => t?.resumed)) continue;
+    const sessions = new Map();
+    for (const t of list) {
+      const key = resumedSessionKey(t);
+      let session = sessions.get(key);
+      if (!session) {
+        session = { key, num: resumedSessionNum(t), startMs: null, timings: [] };
+        sessions.set(key, session);
+      }
+      session.timings.push(t);
+      const ms = resumedSessionStartMs(t);
+      if (ms != null && (session.startMs == null || ms < session.startMs)) session.startMs = ms;
+    }
+    const sessionList = [...sessions.values()];
+    for (const session of sessionList) {
+      session.start = session.startMs
+        ?? Math.min(...session.timings.map((t) => resumedSessionEndMs(t) ?? Infinity));
+      session.timings.sort((a, b) => (
+        (numericOrNull(a.operatorSegment) ?? 1) - (numericOrNull(b.operatorSegment) ?? 1)
+        || (parseMs(a.takenAt) ?? 0) - (parseMs(b.takenAt) ?? 0)
+      ));
+    }
+    for (const session of sessionList) {
+      if (!session.timings.some((t) => t?.resumed)) continue;
+      let prev = null;
+      for (const other of sessionList) {
+        if (other.key === session.key) continue;
+        if (session.num != null && other.num != null) {
+          if (!(other.num < session.num)) continue;
+          if (prev == null || other.num > prev.num) prev = other;
+        } else if (other.start < session.start) {
+          if (prev == null || other.start > prev.start) prev = other;
+        }
+      }
+      if (!prev) {
+        // Более ранней сессии по номеру нет — берём ближайшую по времени.
+        for (const other of sessionList) {
+          if (other.key === session.key) continue;
+          if (!(other.start < session.start)) continue;
+          if (prev == null || other.start > prev.start) prev = other;
+        }
+      }
+      let sourceTiming = null;
+      if (prev) {
+        for (let i = prev.timings.length - 1; i >= 0; i -= 1) {
+          const candidate = prev.timings[i];
+          if (String(candidate?.operatorName || '').trim() || candidate?.operatorUuid) {
+            sourceTiming = candidate;
+            break;
+          }
+        }
+        if (!sourceTiming) sourceTiming = prev.timings[prev.timings.length - 1] || null;
+      }
+      // Предыдущего сегмента в данных нет — оставляем текущего оператора.
+      const currentTiming = session.timings.find((t) => t?.resumed) || session.timings[session.timings.length - 1];
+      const ownerTiming = sourceTiming || currentTiming || null;
+      const info = {
+        employeeId: ownerTiming ? employeeIdForOperator(ownerTiming.operatorName, operatorLookup) : null,
+        group: ownerTiming ? timingGroupOf(ownerTiming, ctx) : null,
+        sourceTiming: ownerTiming,
+      };
+      for (const t of session.timings) {
+        if (t?.resumed) result.set(timingLookupKey(t), info);
+      }
+    }
+  }
+  return result;
+}
+
 /**
  * Проблемные чаты сотрудника за день по чатовым показателям МПСП:
  *   solution / iteration / reaction — сессии, где значение превышает цель;
  *   iterations — сессии с числом итераций больше 3;
- *   resumed — возобновлённые чаты сотрудника;
+ *   resumed — возобновлённые чаты, закреплённые за сотрудником (sourceTiming —
+ *     его сегмент, после которого чат был возобновлён);
  *   escalation — чаты, эскалированные на 2л (по атрибуции последней записи
  *     1-й линии сотрудника).
  * Один чат в списке показателя показывается один раз (по ID чата).
  */
 function buildEmployeeProblemChats(empTimings, {
-  day, escalatedAll = [], attribution = null, employeeId = null,
+  day, escalatedAll = [], attribution = null, employeeId = null, resumedChats = [],
 }) {
   const defByKey = new Map(MPSP_INDICATOR_DEFS.map((def) => [def.key, def]));
   const lists = Object.fromEntries(PROBLEM_CHAT_KEYS.map((key) => [key, []]));
@@ -617,7 +744,9 @@ function buildEmployeeProblemChats(empTimings, {
       if (value == null || value < 0) continue;
       if (value > def.target) add(key, timing);
     }
-    if (timing?.resumed) add('resumed', timing);
+  }
+  for (const timing of resumedChats || []) {
+    if (timing) add('resumed', timing, { resumed: true });
   }
   if (attribution && escalatedAll) {
     for (const id of escalatedAll) {
@@ -675,6 +804,32 @@ export function computeMpspIndicators({
   const escalatedAll = escalatedChatIdsForDay(secondLineTimings, day);
   const operatorLookup = buildOperatorEmployeeLookup(scopedKpiEmployees);
   const attribution = buildEscalationAttribution(allTimings, ctx, operatorLookup);
+  const resumedAttribution = buildResumedAttribution(allTimings, ctx, operatorLookup);
+
+  // Возобновлённые чаты дня: общий показатель считает уникальные чаты, а в
+  // детализации реопен закрепляется за сотрудником, который консультировал
+  // клиента перед возобновлением (оператор последнего сегмента до реопена).
+  const scopeResumedByChat = new Map();
+  const resumedDayTimings = dayTimings
+    .map((t, idx) => ({ t, idx, ms: resumedSessionStartMs(t) }))
+    .filter(({ t }) => t?.resumed)
+    .sort((a, b) => {
+      const aMs = a.ms ?? Infinity;
+      const bMs = b.ms ?? Infinity;
+      if (aMs !== bMs) return aMs < bMs ? -1 : 1;
+      return a.idx - b.idx;
+    });
+  for (const { t } of resumedDayTimings) {
+    const chatId = String(t?.id || '');
+    if (!chatId || scopeResumedByChat.has(chatId)) continue;
+    const attr = resumedAttribution.get(timingLookupKey(t));
+    const sourceTiming = attr?.sourceTiming || t;
+    scopeResumedByChat.set(chatId, {
+      employeeId: attr ? attr.employeeId : employeeIdForOperator(sourceTiming.operatorName, operatorLookup),
+      group: attr ? attr.group : timingGroupOf(sourceTiming, ctx),
+      sourceTiming,
+    });
+  }
 
   // Показатели каждого сотрудника за день (для детализации): чатовые метрики —
   // по таймингам оператора с тем же ФИО, FG/CSAT — из KPI-снимка.
@@ -696,16 +851,17 @@ export function computeMpspIndicators({
       }
     }
     const empArrived = arrivedChatIdsForDay(empTimings, day);
-    const empResumed = new Set(
-      empTimings.filter((t) => t.resumed).map((t) => String(t.id)).filter(Boolean),
-    );
-    metrics.resumed = { count: empArrived.size, met: empResumed.size };
+    const empResumedChats = [];
+    for (const info of scopeResumedByChat.values()) {
+      if (info.employeeId === eid && info.sourceTiming) empResumedChats.push(info.sourceTiming);
+    }
+    metrics.resumed = { count: empArrived.size, met: empResumedChats.length };
     metrics.escalation = {
       count: empArrived.size,
       met: [...escalatedAll].filter((id) => attribution.get(id)?.employeeId === eid).length,
     };
     const problemChats = buildEmployeeProblemChats(empTimings, {
-      day, escalatedAll, attribution, employeeId: eid,
+      day, escalatedAll, attribution, employeeId: eid, resumedChats: empResumedChats,
     });
     return {
       id: emp.id,
@@ -741,7 +897,7 @@ export function computeMpspIndicators({
     if (def.scoring === 'share' && def.field) {
       const stats = calcTimingShare(dayTimings, def.field, def.target);
       return buildShareIndicator(def, stats, ({ count, met }) => (
-        `${met} из ${count} ${def.unit || 'замеров'} ${def.targetLabel}`
+        `${met} из ${count} ${def.unit || 'замеров'}`
       ));
     }
 
@@ -776,7 +932,7 @@ export function computeMpspIndicators({
     };
     return buildShareIndicator(def, pseudo, ({ count, met }) => {
       if (!count) return 'нет сотрудников с оценкой в KPI';
-      return `${met} из ${count} сотрудников с CSAT > 4,5`;
+      return `${met} из ${count} сотрудников`;
     });
   });
 
