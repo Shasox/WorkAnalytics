@@ -898,7 +898,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   }, [scopedTimings]);
 
   // Данные для линии «Возобновлённые» в «Динамике показателей»: по дням —
-  // уникальные чаты с возобновлением; для дня — накопительно к моменту среза.
+  // уникальные чаты с возобновлением; для дня — количество возобновлённых
+  // чатов в интервале между соседними срезами (без накопительного роста).
   const resumedByDay = useMemo(() => {
     const map = new Map();
     for (const t of scopedTimings) {
@@ -917,14 +918,18 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
 
   const chartSnapshots = useMemo(() => {
     if (!metrics.includes('resumed')) return scopedSnapshots;
-    return scopedSnapshots.map((snap) => {
+    return scopedSnapshots.map((snap, idx) => {
       const dayMap = resumedByDay.get(snap.day);
       let value = 0;
       if (dayMap && dayMap.size) {
         if (period === 'day') {
           const snapMs = parseTimingMs(snap.iso || snap.ts);
+          const prevSnap = idx > 0 && scopedSnapshots[idx - 1]?.day === snap.day
+            ? scopedSnapshots[idx - 1]
+            : null;
+          const prevMs = prevSnap ? parseTimingMs(prevSnap.iso || prevSnap.ts) : null;
           for (const ms of dayMap.values()) {
-            if (snapMs == null || ms <= snapMs) value += 1;
+            if (snapMs != null && ms <= snapMs && (prevMs == null || ms > prevMs)) value += 1;
           }
         } else {
           value = dayMap.size;
@@ -2051,7 +2056,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                   <Line
                     key={m}
                     yAxisId="left"
-                    type="monotone"
+                    type={m === 'resumed' ? 'linear' : 'monotone'}
                     dataKey={m}
                     name={CHAT_METRICS[m].label}
                     stroke={CHAT_METRICS[m].color}
