@@ -9221,3 +9221,379 @@ h1, h2, h3, p {
     flex: 1 1 calc(100% - 34px);
   }
 }
+
+/* ---------------- Сводка: единый виджет отсутствий ---------------- */
+
+.overview-direction-select {
+  min-width: 245px;
+  max-width: 300px;
+}
+
+.absence-card {
+  background:
+    radial-gradient(720px 240px at 0% 0%, rgba(96, 165, 250, 0.08), transparent 70%),
+    radial-gradient(560px 220px at 100% 0%, rgba(244, 114, 182, 0.06), transparent 65%),
+    linear-gradient(180deg, rgba(21, 30, 58, 0.95), rgba(14, 21, 43, 0.95));
+}
+
+.absence-card .card-header {
+  flex-wrap: wrap;
+}
+
+.absence-controls {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.absence-group-select {
+  min-width: 190px;
+  max-width: 270px;
+}
+
+.absence-period-select {
+  min-width: 145px;
+}
+
+.absence-controls .link-btn {
+  align-self: flex-end;
+  padding: 8px 2px;
+  white-space: nowrap;
+}
+
+.absence-layout {
+  display: grid;
+  grid-template-columns: minmax(250px, 0.72fr) minmax(0, 2fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.absence-panel {
+  min-width: 0;
+  padding: 11px 13px 12px;
+  border-radius: 15px;
+  border: 1px solid var(--border);
+  background: rgba(8, 13, 26, 0.42);
+}
+
+.absence-panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.absence-panel-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: #dbe3f7;
+}
+
+.absence-panel-note {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.absence-structure-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.absence-donut {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  flex: 1 1 auto;
+}
+
+.absence-donut-chart {
+  position: relative;
+  width: 100%;
+  height: 148px;
+}
+
+.absence-donut-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  text-align: center;
+}
+
+.absence-donut-total {
+  font-size: 25px;
+  font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: #f4f7ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.absence-donut-caption {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.absence-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.absence-legend-row {
+  display: grid;
+  grid-template-columns: 7px minmax(0, 1fr) auto 38px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.045);
+  font-size: 11.5px;
+}
+
+.absence-legend-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.absence-legend-name {
+  min-width: 0;
+  color: #c7d0e6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.absence-legend-value {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.absence-legend-pct {
+  font-size: 11px;
+  color: var(--muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.absence-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.absence-tiles {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.absence-tile {
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px 7px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(16, 24, 48, 0.76), rgba(9, 15, 32, 0.62));
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+
+.absence-tile:hover {
+  transform: translateY(-1px);
+  border-color: rgba(124, 140, 255, 0.42);
+}
+
+.absence-tile:focus-visible {
+  outline: 2px solid rgba(124, 140, 255, 0.8);
+  outline-offset: 2px;
+}
+
+.absence-tile-head {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.absence-tile-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #dbe3f7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.absence-tile-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.08);
+}
+
+.absence-tile-value {
+  font-size: 21px;
+  font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: #f4f7ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.absence-tile-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  font-size: 10.5px;
+}
+
+.absence-tile-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.absence-tile-delta.is-good {
+  color: #4ade80;
+}
+
+.absence-tile-delta.is-bad {
+  color: #fb7185;
+}
+
+.absence-tile-delta.is-muted {
+  color: var(--muted-2);
+}
+
+.absence-tile-delta em {
+  margin-left: 2px;
+  font-style: normal;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.absence-tile-share {
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.absence-dept-panel {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.absence-dept-chart {
+  flex: 1 1 auto;
+  min-height: 190px;
+}
+
+.absence-trend-panel {
+  margin-top: 12px;
+  padding-bottom: 8px;
+}
+
+.absence-trend-panel .absence-panel-head {
+  margin-bottom: 4px;
+}
+
+.absence-trend-chart {
+  width: 100%;
+}
+
+@media (max-width: 1300px) {
+  .absence-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1100px) {
+  .absence-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .absence-structure-panel .absence-donut {
+    flex-direction: row;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .absence-donut-chart {
+    flex: 0 0 180px;
+    width: 180px;
+    height: 150px;
+  }
+
+  .absence-legend {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  .overview-direction-select {
+    min-width: 0;
+  }
+
+  .absence-controls {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .absence-controls .select-wrap {
+    flex: 1 1 150px;
+  }
+
+  .absence-controls .select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .absence-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .absence-tile-name {
+    white-space: normal;
+  }
+
+  .absence-structure-panel .absence-donut {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .absence-donut-chart {
+    flex: none;
+    width: 100%;
+  }
+}

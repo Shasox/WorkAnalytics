@@ -748,9 +748,9 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     const uploadHours = timingHoursByDay.get(day);
     if (uploadHours?.size) {
       if (uploadHours.size < 12) return 'partial';
-      const nightList = [0, 1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23];
-      const nightHours = nightList.filter((h) => uploadHours.has(h)).length;
-      if (uploadHours.size >= 20 && nightHours >= 9) return 'full';
+      const hasEvening = [20, 21, 22, 23].some((h) => uploadHours.has(h));
+      const hasMorning = [0, 1, 2, 3, 4, 5, 6, 7].some((h) => uploadHours.has(h));
+      if (uploadHours.size >= 16 && hasEvening && hasMorning) return 'full';
       return 'night_gap';
     }
     return info.completeUpload ? 'full' : 'partial';

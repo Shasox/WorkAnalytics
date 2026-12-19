@@ -47,9 +47,11 @@ export const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
 // Версия схемы снимка: 7 — CSAT с целью ≥ 4,5 (включая 4,5), реопены в
 // детализации относятся к сотруднику, после которого чат был возобновлён;
 // для каждого активного сотрудника сохраняются проблемные чаты по чатовым
-// показателям (solution/iteration/reaction/iterations/resumed/escalation).
+// показателям (solution/iteration/reaction/iterations/resumed/escalation);
+// 8 — группы 2-й линии («ЭДО и БП», «Интеграционные решения», агрегат
+// «2л ЭДО и БП») считаются по таймингам 2-й ступени.
 // Снимки предыдущих версий игнорируются и пересоздаются при следующей сборке.
-export const MPSP_SCHEMA_VERSION = 7;
+export const MPSP_SCHEMA_VERSION = 8;
 export const PROBLEM_CHAT_KEYS = ['solution', 'iteration', 'reaction', 'iterations', 'resumed', 'escalation'];
 
 /** Пять групп 1-й линии ЭДО, участвующих в расчёте «1л ЭДО». */
@@ -196,6 +198,7 @@ function normPerson(value) {
 export function buildGroupContext(employeeGroups = [], kpiSnapshot = null) {
   const groupNames = [];
   const nameByLower = new Map();
+  const groupAliasByLower = new Map();
   const idToGroup = new Map();
   const nameToGroup = new Map();
   for (const g of employeeGroups || []) {
@@ -205,6 +208,12 @@ export function buildGroupContext(employeeGroups = [], kpiSnapshot = null) {
     if (!nameByLower.has(lower)) {
       nameByLower.set(lower, name);
       groupNames.push(name);
+    }
+    for (const alias of g?.deptAliases || []) {
+      const aliasLower = String(alias || '').trim().toLowerCase();
+      if (aliasLower && !nameByLower.has(aliasLower) && !groupAliasByLower.has(aliasLower)) {
+        groupAliasByLower.set(aliasLower, name);
+      }
     }
     if (g?.id != null && !idToGroup.has(String(g.id))) idToGroup.set(String(g.id), name);
     for (const emp of g.employees || []) {
@@ -224,7 +233,9 @@ export function buildGroupContext(employeeGroups = [], kpiSnapshot = null) {
   const rootGroup = !hasGroupNames && rootId
     ? (idToGroup.get(rootId) || nameByLower.get(rootId.toLowerCase()) || null)
     : null;
-  return { groupNames, nameByLower, idToGroup, nameToGroup, rootId, rootGroup };
+  return {
+    groupNames, nameByLower, groupAliasByLower, idToGroup, nameToGroup, rootId, rootGroup,
+  };
 }
 
 /**
@@ -255,6 +266,7 @@ export function timingGroupOf(timing, ctx) {
   if (nm && ctx.nameToGroup.has(nm)) return ctx.nameToGroup.get(nm);
   const dept = String(timing.operatorDept || '').trim().toLowerCase();
   if (dept && ctx.nameByLower.has(dept)) return ctx.nameByLower.get(dept);
+  if (dept && ctx.groupAliasByLower?.has(dept)) return ctx.groupAliasByLower.get(dept);
   return null;
 }
 
@@ -424,8 +436,13 @@ function buildEscalationAttribution(primaryTimings, ctx, operatorLookup = null) 
  * Покрытие закрытого дня данными для календаря МПСП:
  *   none      — данных нет (день не фиксировался);
  *   partial   — данные есть менее чем за половину дня (< 12 часов);
- *   night_gap — данные есть, но отсутствует ночной промежуток 20–24, 0–8;
- *   full      — данные есть за весь день (включая ночные часы).
+ *   night_gap — данных ≥ 12 часов, но ночной промежуток 20–24, 0–8
+ *               представлен только с одной стороны (нет вечерних или утренних
+ *               отметок) либо данных меньше 16 часов;
+ *   full      — данные охватывают рабочий день и оба края ночного промежутка
+ *               (есть отметки в 20–23 и в 0–7, всего ≥ 16 часов). Отдельные
+ *               «тихие» ночные часы без чатов (например, в выходные) не делают
+ *               полный экспорт дня неполным.
  */
 export function computeDayCoverage(timings, day) {
   const hours = new Set();
@@ -454,11 +471,15 @@ export function computeDayCoverage(timings, day) {
   }
   const nightList = [0, 1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23];
   const nightHours = nightList.filter((h) => hours.has(h)).length;
+  const hasEvening = [20, 21, 22, 23].some((h) => hours.has(h));
+  const hasMorning = [0, 1, 2, 3, 4, 5, 6, 7].some((h) => hours.has(h));
   let status = 'full';
   if (hoursCount < 12) status = 'partial';
-  // Полный день: данные практически за весь день (допускаем 1–3 «пустых»
-  // ночных часа без активности, например выгрузка за весь день 4.12).
-  else if (hoursCount < 20 || nightHours < 9) status = 'night_gap';
+  // Полный день: есть активность и вечером (20–23), и после полуночи (0–7),
+  // а суммарно охвачено не менее 16 часов. Так выходные с редкими ночными
+  // чатами (13.09, 19.09, 20.09, 27.09) не помечаются как «нет ночных данных»:
+  // ночные отметки в них есть, просто часть ночных часов без обращений.
+  else if (hoursCount < 16 || !hasEvening || !hasMorning) status = 'night_gap';
   return {
     status,
     hours: hoursCount,
@@ -1044,6 +1065,76 @@ function buildGroupResult(groupName, result, kpiSnapshot) {
   };
 }
 
+// Группы 2-й линии для фильтра «Сводки»: считаются по таймингам 2-й ступени
+// (2л ЭДО и БП / 2л ЭДО Ир), а не по основной линии 1л ЭДО. KPI-схема 4893
+// покрывает только 1л ЭДО, поэтому FG/CSAT для этих групп пока без данных.
+const MPSP_SECOND_LINE_SCOPES = [
+  {
+    name: 'ЭДО и БП',
+    deptAliases: ['ЭДО и БП'],
+    employeeDepts: ['ЭДО и БП'],
+    lineKey: null,
+  },
+  {
+    name: 'Интеграционные решения',
+    deptAliases: ['Интеграционные решения ЮЗДО'],
+    employeeDepts: ['Интеграционные решения ЮЗДО', '2ая линия ЭДО'],
+    lineKey: null,
+  },
+  {
+    name: '2л ЭДО и БП',
+    deptAliases: ['ЭДО и БП', 'Интеграционные решения ЮЗДО', '2ая линия ЭДО'],
+    employeeDepts: null,
+    lineKey: 'channel,2834849',
+  },
+];
+
+function buildSecondLineScopeGroups({ day, secondLineTimings = [], employeeGroups = [] }) {
+  const allEmployees = [];
+  const seen = new Set();
+  for (const g of employeeGroups || []) {
+    const groupName = String(g?.name || '').trim();
+    for (const emp of g?.employees || []) {
+      if (!emp?.name) continue;
+      const key = emp.id != null ? `id:${emp.id}` : `name:${emp.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      allEmployees.push({
+        id: emp.id,
+        name: emp.name,
+        dept: String(emp.dept || '').trim(),
+        groupName: emp.groupName || groupName,
+      });
+    }
+  }
+  const result = {};
+  for (const def of MPSP_SECOND_LINE_SCOPES) {
+    const employees = allEmployees
+      .filter((emp) => emp.groupName === '2ая линия ЭДО')
+      .filter((emp) => !def.employeeDepts || def.employeeDepts.includes(emp.dept))
+      .map(({ id, name, dept }) => ({ id, name, dept }));
+    const group = {
+      id: `scope:${def.name}`,
+      name: def.name,
+      deptAliases: def.deptAliases,
+      employees,
+    };
+    const scopedTimings = (secondLineTimings || []).filter((t) => (
+      !def.lineKey || !t?.lineKey || t.lineKey === def.lineKey
+    ));
+    const groupResult = computeMpspIndicators({
+      day,
+      timings: scopedTimings,
+      secondLineTimings: scopedTimings,
+      kpiSnapshot: null,
+      employeeGroups: [group],
+      group: def.name,
+    });
+    result[def.name] = buildGroupResult(def.name, groupResult, null);
+  }
+  return result;
+}
+
 /** Создаёт полный снимок МПСП за закрытый день (без записи на диск). */
 export function buildMpspSnapshot({
   day, lineKey, lineName, timings, secondLineTimings = [], kpiSnapshot, employeeGroups = [],
@@ -1063,6 +1154,10 @@ export function buildMpspSnapshot({
     });
     groups[groupName] = buildGroupResult(groupName, groupResult, kpiSnapshot);
   }
+  Object.assign(
+    groups,
+    buildSecondLineScopeGroups({ day, secondLineTimings, employeeGroups }),
+  );
 
   return {
     schemaVersion: MPSP_SCHEMA_VERSION,

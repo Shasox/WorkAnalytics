@@ -15,14 +15,12 @@ import {
 } from 'recharts';
 import {
   AlertTriangle,
+  ArrowDownRight,
   ArrowRight,
-  CalendarDays,
-  CalendarOff,
+  ArrowUpRight,
   CheckCircle2,
   Clock,
   MessageSquare,
-  Stethoscope,
-  Timer,
   X,
 } from 'lucide-react';
 import {
@@ -32,29 +30,30 @@ import {
 } from '../lib/constants';
 import { buildPeriodTrend, useViolationSummary } from '../lib/analytics';
 import {
-  fmtDate, fmtDateTime, fmtDuration, fmtNum, fmtRange, initials, pct,
+  fmtDate, fmtDateTime, fmtDuration, fmtNum, fmtRange, pct,
 } from '../lib/format';
 import { usePersistentState } from '../lib/persistentState';
 import { averageMpspScopes, buildMpspDetailRows } from '../lib/mpsp';
+import {
+  OVERVIEW_DIRECTIONS,
+  buildDeptStatsForEvents,
+  buildEmployeeScopeLookup,
+  filterEventsForScope,
+  getOverviewLine,
+  linesForDirection,
+  normalizeDirectionId,
+  normalizeLineId,
+} from '../lib/overviewScope';
 import WorkEditor from '../components/WorkEditor';
 import PeriodRangePicker from '../components/PeriodRangePicker';
 import {
   Card,
   CardHeader,
-  ChartLegend,
   ChartTooltip,
   EmptyState,
   PageHeader,
   ProgressBar,
-  StatCard,
 } from '../components/ui';
-
-const CATEGORY_ICONS = {
-  vacation: CalendarDays,
-  sick_leave: Stethoscope,
-  timeoff: Clock,
-  downtime: Timer,
-};
 
 const MPSP_COLORS = {
   solution: '#34d399',
@@ -861,48 +860,60 @@ const MPSP_CAL_LEGEND = [
 export default function OverviewPage({ dataset, onNavigate }) {
   const periods = dataset.violations.periods || [];
   const [periodKey, setPeriodKey] = usePersistentState('overview.periodKey', periods.at(-1)?.key || '');
-  const [groupKey, setGroupKey] = usePersistentState('overview.groupKey', '');
-  const [lineKey, setLineKey] = usePersistentState(
-    'overview.lineKey',
-    () => dataset.chats.line?.folder || dataset.chats.line?.key || dataset.chats.lines?.[0]?.folder || 'channel,334073',
-  );
+  const [directionRaw, setDirectionKey] = usePersistentState('overview.directionKey', 'edo');
+  const directionId = normalizeDirectionId(directionRaw);
+  const [lineRaw, setLineId] = usePersistentState('overview.lineKey', 'edo-1l');
+  const activeLineId = normalizeLineId(lineRaw, directionId);
+  const activeLine = getOverviewLine(activeLineId);
+  const availableLines = linesForDirection(directionId);
+  const directionLabel = (OVERVIEW_DIRECTIONS.find((d) => d.id === directionId) || OVERVIEW_DIRECTIONS[0]).label;
+  const [mpspGroupRaw, setMpspGroupRaw] = usePersistentState('overview.groupKey', '');
+  const [absenceGroupRaw, setAbsenceGroupRaw] = usePersistentState('overview.absenceGroupKey', '');
+  const mpspGroupOption = activeLine.groups.find((group) => group.value === mpspGroupRaw) || null;
+  const absenceGroupOption = activeLine.groups.find((group) => group.value === absenceGroupRaw) || null;
   const [mpspPeriod, setMpspPeriod] = usePersistentState('overview.mpspPeriod', null);
   const [mpspDetailAll, setMpspDetailAll] = useState(false);
   const [mpspDetailIndicator, setMpspDetailIndicator] = useState(null);
   const [mpspDrill, setMpspDrill] = useState(null);
 
-  // Группы для фильтров: реестр сотрудников + встречающиеся в событиях.
-  // «1л ЭДО» в МПСП — агрегат пяти групп 1-й линии ЭДО; при выборе другой
-  // группы МПСП считается только по ней.
-  const groupOptions = useMemo(() => {
-    const set = new Set();
-    for (const g of dataset.employees?.groups || []) if (g?.name) set.add(g.name);
-    for (const p of periods) for (const e of p.events || []) if (e?.dept) set.add(e.dept);
-    return [...set].sort((a, b) => a.localeCompare(b, 'ru'));
-  }, [dataset.employees, periods]);
+  const resetMpspDetailState = () => {
+    setMpspDetailAll(false);
+    setMpspDetailIndicator(null);
+    setMpspDrill(null);
+  };
 
-  const employeeGroupByName = useMemo(() => {
-    const map = new Map();
-    for (const g of dataset.employees?.groups || []) {
-      for (const emp of g.employees || []) {
-        if (emp?.name && !map.has(emp.name)) map.set(emp.name, g.name);
-      }
+  const handleLineChange = (nextLineId) => {
+    const nextLine = getOverviewLine(nextLineId);
+    setLineId(nextLine.id);
+    setMpspGroupRaw('');
+    setAbsenceGroupRaw('');
+    resetMpspDetailState();
+  };
+
+  const handleDirectionChange = (nextDirectionRaw) => {
+    const nextDirection = normalizeDirectionId(nextDirectionRaw);
+    setDirectionKey(nextDirection);
+    const nextLines = linesForDirection(nextDirection);
+    if (!nextLines.some((line) => line.id === activeLineId)) {
+      handleLineChange(nextLines[0]?.id || activeLineId);
     }
-    return map;
-  }, [dataset.employees]);
+  };
 
-  // Верхний фильтр «Группа» сужает события отсутствий (и синхронно группу МПСП).
+  const employeeScopeByName = useMemo(
+    () => buildEmployeeScopeLookup(dataset.employees?.groups || []),
+    [dataset.employees],
+  );
+
+  // Фильтры «Направление → Линия → Группа» сужают события отсутствий:
+  // сначала берём подразделения выбранной линии, затем (если выбрана) группу.
   const scopedPeriods = useMemo(() => periods.map((p) => {
-    if (!groupKey) return p;
-    const events = (p.events || []).filter((e) => (
-      e.dept === groupKey || employeeGroupByName.get(e.name) === groupKey
-    ));
+    const events = filterEventsForScope(p.events || [], activeLine, absenceGroupOption, employeeScopeByName);
     const byCategory = Object.fromEntries(
       CATEGORY_KEYS.map((k) => [k, events.filter((e) => e.category === k).length]),
     );
-    const deptStats = (p.deptStats || []).filter((d) => d.name === groupKey);
+    const deptStats = buildDeptStatsForEvents(events, p.deptStats || [], employeeScopeByName);
     return { ...p, events, totalEvents: events.length, byCategory, deptStats };
-  }), [periods, groupKey, employeeGroupByName]);
+  }), [periods, activeLine, absenceGroupOption, employeeScopeByName]);
 
   const persistedPeriodIndex = scopedPeriods.findIndex((p) => p.key === periodKey);
   const periodIndex = persistedPeriodIndex >= 0 ? persistedPeriodIndex : Math.max(0, scopedPeriods.length - 1);
@@ -920,8 +931,9 @@ export default function OverviewPage({ dataset, onNavigate }) {
     [scopedPeriods],
   );
 
-  // Верхний фильтр «Линия» выбирает линию для блока чатов.
-  const lineOptions = useMemo(() => {
+  // Блок «Чаты» показывает мониторируемую линию, соответствующую выбранной
+  // линии «Сводки» (для линий без мониторинга чатов блок не выводится).
+  const chatLineOptions = useMemo(() => {
     if (dataset.chats.lines?.length) return dataset.chats.lines;
     const key = dataset.chats.line?.folder || dataset.chats.line?.key || 'channel,334073';
     return [{
@@ -931,15 +943,18 @@ export default function OverviewPage({ dataset, onNavigate }) {
       channels: dataset.chats.line?.channels || [],
     }];
   }, [dataset.chats]);
-  const defaultLineKey = lineOptions[0]?.folder || lineOptions[0]?.key || 'channel,334073';
-  const activeLineKey = lineOptions.some((l) => (l.folder || l.key) === lineKey) ? lineKey : defaultLineKey;
-  const activeLineMeta = lineOptions.find((l) => (l.folder || l.key) === activeLineKey) || lineOptions[0];
-  const activeLineLabel = activeLineMeta?.name || '1-я линия ЭДО';
-  const activeLineData = activeLineKey === defaultLineKey
+  const defaultChatLineKey = chatLineOptions[0]?.folder || chatLineOptions[0]?.key || 'channel,334073';
+  const activeChatLineKey = activeLine.chatLineKey
+    && chatLineOptions.some((line) => (line.folder || line.key) === activeLine.chatLineKey)
+    ? activeLine.chatLineKey
+    : null;
+  const activeChatLineMeta = chatLineOptions.find((line) => (line.folder || line.key) === activeChatLineKey) || null;
+  const activeChatLineLabel = activeChatLineMeta?.name || activeLine.label;
+  const activeLineData = activeChatLineKey === defaultChatLineKey
     ? dataset.chats
-    : (dataset.chats.byLine?.[activeLineKey] || { snapshots: [] });
+    : (dataset.chats.byLine?.[activeChatLineKey] || { snapshots: [] });
   const chatSnapshots = activeLineData.snapshots || [];
-  const latestSnap = chatSnapshots.at(-1) || null;
+  const latestSnap = activeChatLineKey ? (chatSnapshots.at(-1) || null) : null;
   const chatTotals = latestSnap?.totals || null;
 
   // МПСП: снимки закрытых дней; период может включать несколько дней —
@@ -947,15 +962,10 @@ export default function OverviewPage({ dataset, onNavigate }) {
   const mpspDaysMap = dataset.mpsp?.days || {};
   const mpspAllDays = useMemo(() => Object.keys(mpspDaysMap).sort(), [mpspDaysMap]);
   const mpspLatestDay = dataset.mpsp?.latestDay || mpspAllDays.at(-1) || null;
-  const mpspGroups = useMemo(() => {
-    const available = new Set();
-    for (const day of Object.keys(dataset.mpsp?.days || {})) {
-      for (const name of Object.keys(dataset.mpsp.days[day]?.groups || {})) available.add(name);
-    }
-    return [...available].sort((a, b) => a.localeCompare(b, 'ru'));
-  }, [dataset.mpsp]);
-  const activeMpspGroup = groupKey && mpspGroups.includes(groupKey) ? groupKey : '';
-  const mpspScopeLabel = activeMpspGroup || '1л ЭДО';
+  // Группа МПСП зависит от выбранной линии: для 1л ЭДО — агрегат пяти групп
+  // (group = null), для остальных линий — их группа/подгруппа из снимка.
+  const activeMpspGroup = mpspGroupOption?.mpspGroup ?? activeLine.defaultMpspGroup ?? '';
+  const mpspScopeLabel = mpspGroupOption?.label || activeLine.label;
   const persistedMpspPeriod = mpspPeriod
     && /^\d{4}-\d{2}-\d{2}$/.test(String(mpspPeriod.start || ''))
     && /^\d{4}-\d{2}-\d{2}$/.test(String(mpspPeriod.end || ''))
@@ -1048,7 +1058,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
   const mpspKpiMeta = mpspLatestScope?.scope?.kpi || mpspLatestScope?.snap?.kpi || null;
   const mpspKpiUrl = buildKpiMonthUrl(
     mpspKpiMeta?.sourceUrl || dataset.mpsp?.sourceUrl,
-    activePeriodKey || period?.key,
+    mpspRangeEnd?.slice(0, 7) || activePeriodKey || period?.key,
   );
   const mpspDrillEmployee = mpspDrill
     ? (mpspKpiMeta?.employees || []).find((emp) => (
@@ -1073,16 +1083,12 @@ export default function OverviewPage({ dataset, onNavigate }) {
   const mpspDetailPeriodLabel = mpspRangeStart
     ? formatMpspPeriodLabel(mpspRangeStart, mpspRangeEnd)
     : '';
-  const totalDelta = deltaVs(prevPeriod?.totalEvents, summary.total);
   const pieData = CATEGORY_KEYS.map((key) => ({
     key,
     name: CATEGORY_META[key].label,
     value: summary.byCategory[key],
     fill: CATEGORY_META[key].color,
   })).filter((d) => d.value > 0);
-
-  const topEmployees = summary.employees.slice(0, 6);
-  const maxEmployee = topEmployees[0]?.total || 1;
 
   const deptData = [...summary.departments].sort((a, b) => b.events - a.events);
 
@@ -1093,44 +1099,43 @@ export default function OverviewPage({ dataset, onNavigate }) {
     { key: 'unanswered', value: chatTotals?.unanswered, icon: AlertTriangle },
   ];
 
+  const absenceTiles = [
+    {
+      key: 'total',
+      label: 'Всего событий',
+      value: summary.total,
+      color: '#7c8cff',
+      onClick: () => onNavigate('violations', { period: period.key }),
+      title: `Открыть сводку по всем категориям · ${period.label}`,
+    },
+    ...CATEGORY_KEYS.map((key) => ({
+      key,
+      label: CATEGORY_META[key].label,
+      value: summary.byCategory[key],
+      color: CATEGORY_META[key].color,
+      onClick: () => onNavigate('violations', { category: key, period: period.key }),
+      title: `Открыть сводку: ${CATEGORY_META[key].label} · ${period.label}`,
+    })),
+  ];
+
   return (
     <div className="page">
       <PageHeader
         eyebrow="Сводка"
         title="Сводка аналитики"
-        subtitle={`Период: ${period.label}${groupKey ? ` · ${groupKey}` : ''} · ${activeLineLabel} · данные по событиям и последний срез чатов`}
+        subtitle={`${directionLabel} · ${activeLine.label} · данные по событиям и последний срез чатов`}
         actions={
           <div className="overview-filters">
             <label className="select-wrap">
-              <span className="select-label">Период</span>
+              <span className="select-label">Направление</span>
               <select
-                className="select"
-                value={activePeriodKey}
-                onChange={(e) => setPeriodKey(e.target.value)}
+                className="select overview-direction-select"
+                value={directionId}
+                onChange={(e) => handleDirectionChange(e.target.value)}
+                aria-label="Направление"
               >
-                {periods.map((p) => (
-                  <option key={p.key} value={p.key}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="select-wrap">
-              <span className="select-label">Группа</span>
-              <select
-                className="select overview-group-select"
-                value={groupKey}
-                onChange={(e) => {
-                  setGroupKey(e.target.value);
-                  setMpspDetailAll(false);
-                  setMpspDetailIndicator(null);
-                  setMpspDrill(null);
-                }}
-                aria-label="Группа"
-              >
-                <option value="">Все группы</option>
-                {groupOptions.map((group) => (
-                  <option key={group} value={group}>{group}</option>
+                {OVERVIEW_DIRECTIONS.map((direction) => (
+                  <option key={direction.id} value={direction.id}>{direction.label}</option>
                 ))}
               </select>
             </label>
@@ -1138,14 +1143,13 @@ export default function OverviewPage({ dataset, onNavigate }) {
               <span className="select-label">Линия</span>
               <select
                 className="select overview-line-select"
-                value={activeLineKey}
-                onChange={(e) => setLineKey(e.target.value)}
+                value={activeLineId}
+                onChange={(e) => handleLineChange(e.target.value)}
                 aria-label="Линия"
               >
-                {lineOptions.map((line) => {
-                  const key = line.folder || line.key;
-                  return <option key={key} value={key}>{line.name}</option>;
-                })}
+                {availableLines.map((line) => (
+                  <option key={line.id} value={line.id}>{line.label}</option>
+                ))}
               </select>
             </label>
           </div>
@@ -1155,25 +1159,23 @@ export default function OverviewPage({ dataset, onNavigate }) {
       <Card className="mpsp-card">
         <CardHeader
           title="МПСП"
-          subtitle="Мульти-показательная система поддержки"
+          subtitle={`Мульти-показательная система поддержки · ${activeLine.label}${mpspGroupOption ? ` · ${mpspGroupOption.label}` : ''}`}
           actions={
             <div className="mpsp-controls">
               <label className="select-wrap select-wrap-compact mpsp-group-select">
                 <span className="select-label">Группа</span>
                 <select
                   className="select"
-                  value={activeMpspGroup}
+                  value={mpspGroupOption?.value || ''}
                   onChange={(e) => {
-                    setGroupKey(e.target.value);
-                    setMpspDetailAll(false);
-                    setMpspDetailIndicator(null);
-                    setMpspDrill(null);
+                    setMpspGroupRaw(e.target.value);
+                    resetMpspDetailState();
                   }}
                   aria-label="Группа для расчёта МПСП"
                 >
-                  <option value="">1л ЭДО</option>
-                  {mpspGroups.map((group) => (
-                    <option key={group} value={group}>{group}</option>
+                  <option value="">Все группы</option>
+                  {activeLine.groups.map((group) => (
+                    <option key={group.value} value={group.value}>{group.label}</option>
                   ))}
                 </select>
               </label>
@@ -1182,14 +1184,11 @@ export default function OverviewPage({ dataset, onNavigate }) {
                 value={mpspRangeStart ? { start: mpspRangeStart, end: mpspRangeEnd } : null}
                 onChange={(next) => {
                   setMpspPeriod(next);
-                  setMpspDetailAll(false);
-                  setMpspDetailIndicator(null);
-                  setMpspDrill(null);
+                  resetMpspDetailState();
                 }}
                 statusOf={(day) => coverageStatusOf(mpspDaysMap, day)}
                 statusLabels={MPSP_STATUS_LABELS}
                 legend={MPSP_CAL_LEGEND}
-                hint="Первый клик — начало периода, второй — конец. Дни без снимков МПСП в среднем не учитываются."
                 dialogLabel="Выбор периода МПСП"
               />
             </div>
@@ -1503,284 +1502,304 @@ export default function OverviewPage({ dataset, onNavigate }) {
         )}
       </Card>
 
-      <div className="stats-grid stats-grid-5">
-        <StatCard
-          label="Всего событий"
-          value={fmtNum(summary.total)}
-          icon={CalendarOff}
-          color="#7c8cff"
-          delta={
-            totalDelta !== null
-              ? { value: totalDelta, label: `к ${prevPeriod.label}`, goodWhenUp: false }
-              : null
-          }
-          onClick={() => onNavigate('violations', { period: period.key })}
-          title="Открыть сводку по всем категориям за период"
-        />
-        {CATEGORY_KEYS.map((key) => {
-          const meta = CATEGORY_META[key];
-          const value = summary.byCategory[key];
-          const prevValue = prevPeriod?.byCategory?.[key];
-          const d = deltaVs(prevValue, value);
-          return (
-            <StatCard
-              key={key}
-              label={meta.label}
-              value={fmtNum(value)}
-              icon={CATEGORY_ICONS[key]}
-              color={meta.color}
-              delta={
-                d !== null
-                  ? { value: d, label: `к ${prevPeriod.label}`, goodWhenUp: false }
-                  : null
-              }
-              footer={
-                <div className="stat-share">
-                  <ProgressBar value={pct(value, summary.total)} color={meta.color} />
-                  <span>{pct(value, summary.total)}% от всех событий</span>
-                </div>
-              }
-              onClick={() => onNavigate('violations', { category: key, period: period.key })}
-              title={`Открыть сводку: ${meta.label} · ${period.label}`}
-            />
-          );
-        })}
-      </div>
-
-      <div className="grid grid-2-1">
-        <Card>
-          <CardHeader
-            title="События по подразделениям"
-            subtitle={`${summary.deptCount} подразделений · ${period.label}`}
-          />
-          <div className="chart-box" style={{ height: 330 }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={deptData}
-                layout="vertical"
-                margin={{ top: 4, right: 16, bottom: 0, left: 4 }}
-                barCategoryGap="28%"
+      <Card className="absence-card">
+        <CardHeader
+          title="Отсутствия"
+          subtitle={`${period.label} · ${activeLine.label}${absenceGroupOption ? ` · ${absenceGroupOption.label}` : ''}`}
+          actions={
+            <div className="absence-controls">
+              <label className="select-wrap select-wrap-compact absence-group-select">
+                <span className="select-label">Группа</span>
+                <select
+                  className="select"
+                  value={absenceGroupOption?.value || ''}
+                  onChange={(e) => setAbsenceGroupRaw(e.target.value)}
+                  aria-label="Группа для отсутствий"
+                >
+                  <option value="">Все группы</option>
+                  {activeLine.groups.map((group) => (
+                    <option key={group.value} value={group.value}>{group.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="select-wrap select-wrap-compact absence-period-select">
+                <span className="select-label">Период</span>
+                <select
+                  className="select"
+                  value={activePeriodKey}
+                  onChange={(e) => setPeriodKey(e.target.value)}
+                  aria-label="Период отсутствий"
+                >
+                  {periods.map((p) => (
+                    <option key={p.key} value={p.key}>{p.label}</option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => onNavigate('violations', { period: period.key })}
               >
-                <CartesianGrid horizontal={false} stroke="rgba(148,163,184,0.12)" />
-                <XAxis
-                  type="number"
-                  allowDecimals={false}
-                  tick={{ fill: '#8b98b8', fontSize: 12 }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <YAxis
-                  type="category"
-                  dataKey="label"
-                  width={128}
-                  tick={{ fill: '#c7d0e6', fontSize: 12 }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  cursor={{ fill: 'rgba(124,140,255,0.07)' }}
-                  content={<ChartTooltip />}
-                />
-                <Bar isAnimationActive={false}
-                  dataKey="vacation"
-                  stackId="events"
-                  name="Отпуска"
-                  fill={CATEGORY_META.vacation.color}
-                  radius={[4, 0, 0, 4]}
-                />
-                <Bar isAnimationActive={false}
-                  dataKey="sick_leave"
-                  stackId="events"
-                  name="Больничные"
-                  fill={CATEGORY_META.sick_leave.color}
-                />
-                <Bar isAnimationActive={false}
-                  dataKey="timeoff"
-                  stackId="events"
-                  name="Отгулы"
-                  fill={CATEGORY_META.timeoff.color}
-                />
-                <Bar isAnimationActive={false}
-                  dataKey="downtime"
-                  stackId="events"
-                  name="Простой"
-                  fill={CATEGORY_META.downtime.color}
-                  radius={[0, 4, 4, 0]}
-                />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-          <ChartLegend
-            items={CATEGORY_KEYS.map((key) => ({
-              label: CATEGORY_META[key].label,
-              color: CATEGORY_META[key].color,
-            }))}
-          />
-        </Card>
-
-        <Card>
-          <CardHeader title="Структура событий" subtitle="Доли категорий за период" />
-          <div className="donut-wrap">
-            <div className="donut-chart" style={{ height: 220 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie isAnimationActive={false}
-                    data={pieData}
-                    dataKey="value"
-                    nameKey="name"
-                    innerRadius={64}
-                    outerRadius={92}
-                    paddingAngle={3}
-                    cornerRadius={6}
-                    stroke="none"
-                  >
-                    {pieData.map((entry) => (
-                      <Cell key={entry.key} fill={entry.fill} />
-                    ))}
-                  </Pie>
-                  <Tooltip content={<ChartTooltip />} />
-                </PieChart>
-              </ResponsiveContainer>
-              <div className="donut-center">
-                <div className="donut-total">{fmtNum(summary.total)}</div>
-                <div className="donut-caption">событий</div>
+                Все отсутствия
+              </button>
+            </div>
+          }
+        />
+        <div className="absence-layout">
+          <div className="absence-panel absence-structure-panel">
+            <div className="absence-panel-head">
+              <span className="absence-panel-title">Структура событий</span>
+              <span className="absence-panel-note">доли категорий</span>
+            </div>
+            <div className="absence-donut">
+              <div className="absence-donut-chart">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      isAnimationActive={false}
+                      data={pieData}
+                      dataKey="value"
+                      nameKey="name"
+                      innerRadius="64%"
+                      outerRadius="90%"
+                      paddingAngle={3}
+                      cornerRadius={5}
+                      stroke="none"
+                    >
+                      {pieData.map((entry) => (
+                        <Cell key={entry.key} fill={entry.fill} />
+                      ))}
+                    </Pie>
+                    <Tooltip content={<ChartTooltip />} />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="absence-donut-center">
+                  <div className="absence-donut-total">{fmtNum(summary.total)}</div>
+                  <div className="absence-donut-caption">событий</div>
+                </div>
+              </div>
+              <div className="absence-legend">
+                {CATEGORY_KEYS.map((key) => {
+                  const meta = CATEGORY_META[key];
+                  const value = summary.byCategory[key];
+                  return (
+                    <div className="absence-legend-row" key={key}>
+                      <span className="absence-legend-dot" style={{ background: meta.color }} />
+                      <span className="absence-legend-name">{meta.label}</span>
+                      <span className="absence-legend-value">{fmtNum(value)}</span>
+                      <span className="absence-legend-pct">{pct(value, summary.total)}%</span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
-            <div className="legend-list">
-              {CATEGORY_KEYS.map((key) => {
-                const meta = CATEGORY_META[key];
-                const value = summary.byCategory[key];
+          </div>
+
+          <div className="absence-main">
+            <div className="absence-tiles" aria-label="Сводные показатели отсутствий">
+              {absenceTiles.map((tile) => {
+                const prevValue = tile.key === 'total'
+                  ? prevPeriod?.totalEvents
+                  : prevPeriod?.byCategory?.[tile.key];
+                const d = deltaVs(prevValue, tile.value);
+                const isGood = d !== null ? d < 0 : true;
                 return (
-                  <div className="legend-row" key={key}>
-                    <span className="legend-dot" style={{ background: meta.color }} />
-                    <span className="legend-name">{meta.label}</span>
-                    <span className="legend-value">{fmtNum(value)}</span>
-                    <span className="legend-pct">{pct(value, summary.total)}%</span>
-                  </div>
+                  <button
+                    type="button"
+                    key={tile.key}
+                    className="absence-tile"
+                    style={{ '--tile-color': tile.color }}
+                    onClick={tile.onClick}
+                    title={tile.title}
+                    aria-label={`${tile.label}: ${fmtNum(tile.value)}. ${tile.title}`}
+                  >
+                    <span className="absence-tile-head">
+                      <span className="absence-tile-name">
+                        <i className="absence-tile-dot" style={{ background: tile.color }} />
+                        {tile.label}
+                      </span>
+                    </span>
+                    <span className="absence-tile-value">{fmtNum(tile.value)}</span>
+                    <span className="absence-tile-meta">
+                      {d !== null ? (
+                        <span className={`absence-tile-delta ${isGood ? 'is-good' : 'is-bad'}`}>
+                          {d >= 0 ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
+                          {d > 0 ? '+' : ''}{d}%
+                          <em title={prevPeriod?.label ? `к ${prevPeriod.label}` : undefined}>к пред.</em>
+                        </span>
+                      ) : <span className="absence-tile-delta is-muted">—</span>}
+                      <span className="absence-tile-share">
+                        {tile.key === 'total' ? 'за период' : `${pct(tile.value, summary.total)}%`}
+                      </span>
+                    </span>
+                    <ProgressBar
+                      value={tile.key === 'total' ? 100 : pct(tile.value, summary.total)}
+                      color={tile.color}
+                      height={4}
+                    />
+                  </button>
                 );
               })}
             </div>
-          </div>
-        </Card>
-      </div>
 
-      <div className="grid grid-2">
-        <Card>
-          <CardHeader
-            title="Динамика по месяцам"
-            subtitle="Общее число событий в сохранённых отчётах"
-          />
-          <div className="chart-box" style={{ height: 250 }}>
+            <div className="absence-panel absence-dept-panel">
+              <div className="absence-panel-head">
+                <span className="absence-panel-title">События по подразделениям</span>
+                <span className="absence-panel-note">{summary.deptCount} подразделений · {period.label}</span>
+              </div>
+              {deptData.length === 0 ? (
+                <EmptyState
+                  title="Событий нет"
+                  text="За выбранный период и фильтр отсутствий нет."
+                />
+              ) : (
+                <div className="chart-box absence-dept-chart" style={{ height: 210 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={deptData}
+                      layout="vertical"
+                      margin={{ top: 2, right: 16, bottom: 0, left: 2 }}
+                      barCategoryGap="24%"
+                    >
+                      <CartesianGrid horizontal={false} stroke="rgba(148,163,184,0.12)" />
+                      <XAxis
+                        type="number"
+                        allowDecimals={false}
+                        tick={{ fill: '#8b98b8', fontSize: 11 }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="label"
+                        width={118}
+                        tick={{ fill: '#c7d0e6', fontSize: 11.5 }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        cursor={{ fill: 'rgba(124,140,255,0.07)' }}
+                        content={<ChartTooltip />}
+                      />
+                      <Bar isAnimationActive={false}
+                        dataKey="vacation"
+                        stackId="events"
+                        name="Отпуска"
+                        fill={CATEGORY_META.vacation.color}
+                        radius={[4, 0, 0, 4]}
+                      />
+                      <Bar isAnimationActive={false}
+                        dataKey="sick_leave"
+                        stackId="events"
+                        name="Больничные"
+                        fill={CATEGORY_META.sick_leave.color}
+                      />
+                      <Bar isAnimationActive={false}
+                        dataKey="timeoff"
+                        stackId="events"
+                        name="Отгулы"
+                        fill={CATEGORY_META.timeoff.color}
+                      />
+                      <Bar isAnimationActive={false}
+                        dataKey="downtime"
+                        stackId="events"
+                        name="Простой"
+                        fill={CATEGORY_META.downtime.color}
+                        radius={[0, 4, 4, 0]}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="absence-panel absence-trend-panel">
+          <div className="absence-panel-head">
+            <span className="absence-panel-title">Динамика по месяцам</span>
+            <span className="absence-panel-note">общее число событий в сохранённых отчётах</span>
+          </div>
+          <div className="chart-box absence-trend-chart" style={{ height: 132 }}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trend} margin={{ top: 10, right: 12, bottom: 0, left: -12 }}>
+              <AreaChart data={trend} margin={{ top: 6, right: 14, bottom: 0, left: 0 }}>
                 <defs>
-                  <linearGradient id="trendFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#7c8cff" stopOpacity={0.45} />
+                  <linearGradient id="absenceTrendFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#7c8cff" stopOpacity={0.42} />
                     <stop offset="100%" stopColor="#7c8cff" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid vertical={false} stroke="rgba(148,163,184,0.12)" />
                 <XAxis
                   dataKey="label"
-                  tick={{ fill: '#8b98b8', fontSize: 12 }}
+                  tick={{ fill: '#8b98b8', fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
                   allowDecimals={false}
-                  tick={{ fill: '#8b98b8', fontSize: 12 }}
+                  width={40}
+                  tick={{ fill: '#8b98b8', fontSize: 10.5 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <Tooltip content={<ChartTooltip />} />
-                <Area isAnimationActive={false}
+                <Area
+                  isAnimationActive={false}
                   type="monotone"
                   dataKey="total"
                   name="Событий"
                   stroke="#7c8cff"
-                  strokeWidth={2.5}
-                  fill="url(#trendFill)"
-                  activeDot={{ r: 5, strokeWidth: 0, fill: '#a5b0ff' }}
+                  strokeWidth={2.2}
+                  fill="url(#absenceTrendFill)"
+                  activeDot={{ r: 4, strokeWidth: 0, fill: '#a5b0ff' }}
                 />
               </AreaChart>
             </ResponsiveContainer>
           </div>
-        </Card>
-
-        <Card>
-          <CardHeader
-            title="Топ сотрудников"
-            subtitle="По числу событий за выбранный период"
-            actions={
-              <button
-                type="button"
-                className="link-btn"
-                onClick={() => onNavigate('violations', { period: period.key })}
-              >
-                Все отсутствия <ArrowRight size={14} />
-              </button>
-            }
-          />
-          <div className="top-list">
-            {topEmployees.length === 0 ? (
-              <EmptyState title="Событий нет" />
-            ) : (
-              topEmployees.map((emp, i) => (
-                <div className="top-row" key={emp.name}>
-                  <span className="rank">{i + 1}</span>
-                  <span className="avatar">{initials(emp.name)}</span>
-                  <div className="top-info">
-                    <div className="top-name-row">
-                      <span className="top-name">{emp.name}</span>
-                      <span className="top-count">{emp.total}</span>
-                    </div>
-                    <ProgressBar value={(emp.total / maxEmployee) * 100} color="#7c8cff" height={5} />
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </Card>
-      </div>
-
-      <Card className="chat-banner">
-        <div className="chat-banner-head">
-          <div>
-            <div className="chat-banner-title">
-              <span className="chat-banner-icon">
-                <MessageSquare size={16} />
-              </span>
-              Чаты
-            </div>
-            <div className="chat-banner-sub">
-              {activeLineLabel} · Последний срез: {latestSnap ? fmtDateTime(latestSnap.ts.replace(' ', 'T')) : 'нет данных'}
-              {latestSnap ? ` · ${latestSnap.rows.length} операторов в срезе` : ''}
-            </div>
-          </div>
-          <button type="button" className="btn-primary" onClick={() => onNavigate('chats')}>
-            Открыть раздел <ArrowRight size={14} />
-          </button>
-        </div>
-        <div className="chat-banner-tiles">
-          {chatTiles.map(({ key, value, icon: Icon }) => (
-            <div className="chat-tile" key={key}>
-              <span
-                className="chat-tile-icon"
-                style={{
-                  color: CHAT_METRICS[key].color,
-                  background: `${CHAT_METRICS[key].color}1f`,
-                }}
-              >
-                <Icon size={16} />
-              </span>
-              <div>
-                <div className="chat-tile-value">{value != null ? fmtNum(value) : '—'}</div>
-                <div className="chat-tile-label">{CHAT_METRICS[key].label}</div>
-              </div>
-            </div>
-          ))}
         </div>
       </Card>
+
+      {activeChatLineKey ? (
+        <Card className="chat-banner">
+          <div className="chat-banner-head">
+            <div>
+              <div className="chat-banner-title">
+                <span className="chat-banner-icon">
+                  <MessageSquare size={16} />
+                </span>
+                Чаты
+              </div>
+              <div className="chat-banner-sub">
+                {activeChatLineLabel} · Последний срез: {latestSnap ? fmtDateTime(latestSnap.ts.replace(' ', 'T')) : 'нет данных'}
+                {latestSnap ? ` · ${latestSnap.rows.length} операторов в срезе` : ''}
+              </div>
+            </div>
+            <button type="button" className="btn-primary" onClick={() => onNavigate('chats')}>
+              Открыть раздел <ArrowRight size={14} />
+            </button>
+          </div>
+          <div className="chat-banner-tiles">
+            {chatTiles.map(({ key, value, icon: Icon }) => (
+              <div className="chat-tile" key={key}>
+                <span
+                  className="chat-tile-icon"
+                  style={{
+                    color: CHAT_METRICS[key].color,
+                    background: `${CHAT_METRICS[key].color}1f`,
+                  }}
+                >
+                  <Icon size={16} />
+                </span>
+                <div>
+                  <div className="chat-tile-value">{value != null ? fmtNum(value) : '—'}</div>
+                  <div className="chat-tile-label">{CHAT_METRICS[key].label}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : null}
 
       <MpspDrillModal
         drill={mpspDrill}

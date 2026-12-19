@@ -86,7 +86,7 @@ export default function PeriodRangePicker({
   statusOf = () => 'full',
   statusLabels = DEFAULT_LABELS,
   legend = null,
-  hint = 'Первый клик — начало периода, второй — конец.',
+  hint = '',
   dialogLabel = 'Выбор периода',
   presets = [
     { kind: 'day', label: 'День', title: 'Последний закрытый день' },
