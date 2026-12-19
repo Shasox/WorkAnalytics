@@ -227,11 +227,6 @@ function dayMonthLabel(day) {
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s.slice(8, 10)}.${s.slice(5, 7)}` : s;
 }
 
-function clockFromMinuteOfDay(totalMinutes) {
-  const m = ((Math.round(Number(totalMinutes) || 0) % 1440) + 1440) % 1440;
-  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-}
-
 function formatDayDiff(currentValue, prevValue) {
   const cur = Number(currentValue) || 0;
   const prev = Number(prevValue) || 0;
@@ -264,11 +259,11 @@ function DayDiffFooter({ value, prevKey, comparison }) {
       </span>
     );
   }
-  const prevAverage = Number(comparison.totals?.[prevKey] ?? 0);
-  const formatted = formatDayDiff(value, prevAverage);
+  const prevValue = Number(comparison.totals?.[prevKey] ?? 0);
+  const formatted = formatDayDiff(value, prevValue);
   const DiffIcon = formatted.icon;
-  const avgText = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(prevAverage);
-  const title = `Среднее за ${comparison.prevDateLabel}, ${comparison.windowLabel} (${comparison.samples} срезов): ${avgText} · сейчас ${fmtNum(value)}`;
+  const prevTime = comparison.snapshotTimeLabel || comparison.timeLabel || '';
+  const title = `Прошлый день, ${comparison.prevDateLabel}${prevTime ? ` в ${prevTime}` : ''}${comparison.snapshotTs ? ` (срез ${comparison.snapshotTs})` : ''}: ${fmtNum(prevValue)} · сейчас ${fmtNum(value)}`;
   return (
     <span className={`day-diff is-${formatted.trend}`} title={title}>
       <DiffIcon size={12} />
@@ -915,52 +910,48 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const latestRows = latestSnap?.rows || [];
   const totals = latestSnap?.totals || null;
 
-  // Сравнение со средним значением за прошлый день в окне ±5 минут от текущего
-  // времени среза: например, для 18.12 12:00 берём 17.12 11:55–12:05 и среднее
-  // по живым срезам этого интервала (с тем же фильтром линии/группы/сотрудников).
+  // Сравнение с прошлым днём в это же время: берём ближайший по времени
+  // живой срез прошлого дня (±5 минут от текущего времени среза), а не
+  // среднее по окну. Среднее давало дробные значения (например, 0,27 чата)
+  // и огромные проценты «прироста» там, где в прошлый день в это время был 0.
   const prevDayComparison = useMemo(() => {
     if (!latestSnap) return null;
     const curMoment = parseSnapshotMoment(latestSnap);
     if (!curMoment) return null;
     const prevDay = addIsoDays(curMoment.day, -1);
     const prevDateLabel = dayMonthLabel(prevDay);
-    const curMinuteOfDay = Math.floor(curMoment.seconds / 60);
-    const startMinute = curMinuteOfDay - 5;
-    const endMinute = curMinuteOfDay + 5;
-    const windowLabel = `${clockFromMinuteOfDay(startMinute)}–${clockFromMinuteOfDay(endMinute)}`;
     const metricKeys = ['new', 'unanswered', 'answered', 'inProgress', 'completed', 'overdue'];
-    const sums = Object.fromEntries(metricKeys.map((k) => [k, 0]));
-    let samples = 0;
+    const maxDiffSec = 5 * 60;
+    let best = null;
     for (const snap of snapshots || []) {
       if (snap?.source !== 'live') continue;
       const moment = parseSnapshotMoment(snap);
       if (!moment || moment.day !== prevDay) continue;
-      const minuteOfDay = Math.floor(moment.seconds / 60);
-      if (minuteOfDay < startMinute || minuteOfDay > endMinute) continue;
-      const scopedPrev = applyScopeToSnapshot(snap);
-      const snapTotals = scopedPrev?.totals || snap.totals || {};
-      for (const key of metricKeys) sums[key] += Number(snapTotals[key]) || 0;
-      samples += 1;
+      const diffSec = Math.abs(moment.seconds - curMoment.seconds);
+      if (diffSec > maxDiffSec) continue;
+      if (!best || diffSec < best.diffSec) best = { snap, moment, diffSec };
     }
-    if (!samples) {
+    if (!best) {
       return {
         available: false,
         prevDay,
         prevDateLabel,
-        windowLabel,
         timeLabel: curMoment.timeLabel,
       };
     }
-    const totalsAvg = {};
-    for (const key of metricKeys) totalsAvg[key] = sums[key] / samples;
+    const scopedPrev = applyScopeToSnapshot(best.snap);
+    const snapTotals = scopedPrev?.totals || best.snap.totals || {};
+    const totals = {};
+    for (const key of metricKeys) totals[key] = Number(snapTotals[key]) || 0;
     return {
       available: true,
       prevDay,
       prevDateLabel,
       timeLabel: curMoment.timeLabel,
-      windowLabel,
-      samples,
-      totals: totalsAvg,
+      snapshotTimeLabel: best.moment.timeLabel,
+      snapshotTs: best.snap.ts || '',
+      samples: 1,
+      totals,
     };
   }, [snapshots, latestSnap, group, selectedEmployees, nameToGroup]);
 
