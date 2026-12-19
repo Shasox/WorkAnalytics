@@ -56,7 +56,12 @@ import {
 } from '../components/ui';
 
 const DEFAULT_METRICS = ['new', 'inProgress', 'unanswered', 'answered'];
+const CLOSED_DAY_METRIC_KEYS = ['completed', 'resumed'];
 const TOP_LIMIT = 10;
+
+function mskTodayDay() {
+  return new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
 const CHART_ZOOM_LEVELS = [1, 1.5, 2, 3, 4, 6, 8];
 
 function stepChartZoom(current, direction) {
@@ -662,6 +667,24 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const rangeStart = range.start;
   const rangeEnd = range.end;
 
+  // Закрытый период (день/неделя/месяц/год уже закончился): оперативные статусы
+  // «Новые», «В работе», «Неотвеченные», «Отвеченные» не показываем — остаются
+  // только итоговые «Завершено» и «Возобновлено».
+  const isClosedDay = rangeEnd < mskTodayDay();
+  const allowedMetricKeys = isClosedDay ? CLOSED_DAY_METRIC_KEYS : CHAT_METRIC_KEYS;
+  const effectiveMetrics = useMemo(() => {
+    const source = isClosedDay ? CLOSED_DAY_METRIC_KEYS : CHAT_METRIC_KEYS;
+    const selected = metrics.filter((m) => source.includes(m));
+    if (isClosedDay) return selected.length ? selected : CLOSED_DAY_METRIC_KEYS;
+    return selected.length ? selected : DEFAULT_METRICS;
+  }, [metrics, isClosedDay]);
+  const closedDayRef = useRef(isClosedDay);
+  useEffect(() => {
+    if (closedDayRef.current === isClosedDay) return;
+    closedDayRef.current = isClosedDay;
+    setMetrics(isClosedDay ? CLOSED_DAY_METRIC_KEYS : DEFAULT_METRICS);
+  }, [isClosedDay]);
+
   const rangeLabel = period === 'day'
     ? fmtDayLabel(rangeStart)
     : period === 'week'
@@ -905,7 +928,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   }, [scopedTimings]);
 
   const chartSnapshots = useMemo(() => {
-    if (!metrics.includes('resumed')) return scopedSnapshots;
+    if (!effectiveMetrics.includes('resumed')) return scopedSnapshots;
     return scopedSnapshots.map((snap) => {
       const dayMap = resumedByDay.get(snap.day);
       let value = 0;
@@ -921,11 +944,11 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       }
       return { ...snap, totals: { ...(snap.totals || {}), resumed: value } };
     });
-  }, [scopedSnapshots, resumedByDay, metrics, period]);
+  }, [scopedSnapshots, resumedByDay, effectiveMetrics, period]);
 
   const series = useMemo(
-    () => buildPeriodSeries(chartSnapshots, period, metrics),
-    [chartSnapshots, period, metrics],
+    () => buildPeriodSeries(chartSnapshots, period, effectiveMetrics),
+    [chartSnapshots, period, effectiveMetrics],
   );
 
   // Для дневного графика «Завершённые» — свечки вниз от линии «В работе»:
@@ -1355,13 +1378,14 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const showSolutionCol = detailStatus === 'closed' || detailStatus === 'resumed';
 
   const toggleMetric = (key) => {
-    setMetrics((prev) => {
-      if (prev.includes(key)) {
-        if (prev.length === 1) return prev;
-        return prev.filter((m) => m !== key);
-      }
-      return CHAT_METRIC_KEYS.filter((m) => prev.includes(m) || m === key);
-    });
+    if (isClosedDay && !CLOSED_DAY_METRIC_KEYS.includes(key)) return;
+    const base = effectiveMetrics;
+    if (base.includes(key)) {
+      if (base.length === 1) return;
+      setMetrics(base.filter((m) => m !== key));
+      return;
+    }
+    setMetrics(allowedMetricKeys.filter((m) => base.includes(m) || m === key));
   };
 
   // Якорный день хранится отдельно: при смене периода (день→неделя→месяц→год)
@@ -1872,11 +1896,14 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     return fmtDayLabel(point.day);
   };
 
-  const hasCompletedMetric = metrics.includes('completed');
-  const lineMetrics = metrics.filter((m) => m !== 'completed');
+  const visibleStatCards = isClosedDay
+    ? statCards.filter((card) => CLOSED_DAY_METRIC_KEYS.includes(card.key))
+    : statCards;
+  const hasCompletedMetric = effectiveMetrics.includes('completed');
+  const lineMetrics = effectiveMetrics.filter((m) => m !== 'completed');
   const showCompletedCandles = hasCompletedMetric && period === 'day';
   const showCompletedBars = hasCompletedMetric && period !== 'day';
-  const showWorkBaseline = hasCompletedMetric && !metrics.includes('inProgress');
+  const showWorkBaseline = hasCompletedMetric && !effectiveMetrics.includes('inProgress');
   const dynamicsTooltip = (props) => {
     const payload = (props?.payload || []).filter((item) => item?.dataKey !== 'completedCandleBase');
     return <ChartTooltip {...props} payload={payload} title={seriesTitle(props)} />;
@@ -1887,8 +1914,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       {pageHeader}
       {syncCard}
 
-      <div className="stats-grid stats-grid-6 chat-kpi-grid">
-        {statCards.map(({ key, label, value, icon, hint, help, detailKey, compareKey }) => (
+      <div className={`stats-grid stats-grid-6 chat-kpi-grid ${isClosedDay ? 'is-closed-day' : ''}`}>
+        {visibleStatCards.map(({ key, label, value, icon, hint, help, detailKey, compareKey }) => (
           <StatCard
             key={key}
             label={label}
@@ -1970,8 +1997,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
             />
           </div>
           <div className="chip-row">
-            {CHAT_METRIC_KEYS.map((key) => {
-              const active = metrics.includes(key);
+            {allowedMetricKeys.map((key) => {
+              const active = effectiveMetrics.includes(key);
               const meta = CHAT_METRICS[key];
               return (
                 <button

@@ -6683,3 +6683,14 @@ h1, h2, h3, p {
   flex-direction: column;
   gap: 5px;
 }
+
+/* Закрытый день/период: в KPI остаются только «Завершено» и «Возобновлено» */
+.chat-kpi-grid.is-closed-day {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 640px) {
+  .chat-kpi-grid.is-closed-day {
+    grid-template-columns: 1fr;
+  }
+}
