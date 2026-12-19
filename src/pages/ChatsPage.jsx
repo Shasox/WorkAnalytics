@@ -3248,6 +3248,9 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                         {uploadResult.importedChatTimings
                           ? ` · таймингов чатов ${fmtNum(uploadResult.importedChatTimings)}`
                           : ''}
+                        {uploadResult.summary.printedChatList?.escalationsCount != null
+                          ? ` · эскалаций на 2л: ${fmtNum(uploadResult.summary.printedChatList.escalationsCount)}`
+                          : ''}
                         {uploadResult.summary.missingFields?.length
                           ? `. В печатной форме отсутствуют: ${uploadResult.summary.missingFields.join(', ')} — дополнено анализом чата по ссылке.`
                           : ''}

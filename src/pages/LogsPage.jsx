@@ -149,17 +149,19 @@ export default function LogsPage({ dataset = null }) {
   }), [entries, statusFilter, sourceFilter]);
 
   const uploadCounts = useMemo(() => {
-    const counts = { all: uploadEntries.length, upload: 0, report: 0 };
+    const counts = { all: uploadEntries.length, upload: 0, report: 0, anomaly: 0 };
     for (const e of uploadEntries) {
       if (e.kind === 'report') counts.report += 1;
+      else if (e.kind === 'anomaly') counts.anomaly += 1;
       else counts.upload += 1;
     }
     return counts;
   }, [uploadEntries]);
 
   const filteredUploads = useMemo(() => uploadEntries.filter((e) => {
-    if (uploadKind === 'upload') return e.kind !== 'report';
+    if (uploadKind === 'upload') return e.kind !== 'report' && e.kind !== 'anomaly';
     if (uploadKind === 'report') return e.kind === 'report';
+    if (uploadKind === 'anomaly') return e.kind === 'anomaly';
     return true;
   }), [uploadEntries, uploadKind]);
 
@@ -407,6 +409,14 @@ export default function LogsPage({ dataset = null }) {
                     <button type="button" className={uploadKind === 'report' ? 'is-active' : ''} onClick={() => setUploadKind('report')}>
                       Выгрузка отчётов <span className="logs-tab-count">{uploadCounts.report}</span>
                     </button>
+                    <button
+                      type="button"
+                      className={`${uploadKind === 'anomaly' ? 'is-active' : ''} logs-anomaly-tab`}
+                      onClick={() => setUploadKind('anomaly')}
+                      title="Аномалии 0% выполнения в «Чатах» и МПСП"
+                    >
+                      Аномалии 0% <span className="logs-tab-count">{uploadCounts.anomaly}</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -417,7 +427,7 @@ export default function LogsPage({ dataset = null }) {
                   text={
                     uploadEntries.length
                       ? 'Выберите другой тип операции.'
-                      : 'Нажмите «Сбор срезов» в разделе «Чаты», загрузите XML/XLS-файл или сформируйте отчёт — операции появятся здесь.'
+                      : 'Нажмите «Сбор срезов» в разделе «Чаты», загрузите XML/XLS-файл или сформируйте отчёт — операции появятся здесь. Аномалии 0% выполнения в «Чатах» и МПСП подсвечиваются здесь автоматически.'
                   }
                 />
               ) : (
@@ -437,13 +447,25 @@ export default function LogsPage({ dataset = null }) {
                     <tbody>
                       {filteredUploads.map((e, idx) => {
                         const isReport = e.kind === 'report';
+                        const isAnomaly = e.kind === 'anomaly';
+                        const isResolvedAnomaly = isAnomaly && (e.resolved || Number(e.status) < 400);
                         const sizeLabel = fmtBytes(e.size);
+                        const rowClass = isAnomaly
+                          ? `is-anomaly ${isResolvedAnomaly ? 'is-resolved' : 'is-active'}`
+                          : undefined;
                         return (
-                          <tr key={`${e.ts}-${e.filename}-${idx}`}>
+                          <tr key={`${e.ts}-${e.filename}-${idx}`} className={rowClass}>
                             <td className="num nowrap">{fmtDateTime(e.ts)}</td>
                             <td>
-                              <Badge tone={isReport ? 'blue' : 'green'} dot>
-                                {isReport ? 'Выгрузка отчёта' : 'Загрузка данных'}
+                              <Badge
+                                tone={isReport ? 'blue' : (isAnomaly ? (isResolvedAnomaly ? 'green' : 'amber') : 'green')}
+                                dot
+                              >
+                                {isReport
+                                  ? 'Выгрузка отчёта'
+                                  : isAnomaly
+                                    ? (isResolvedAnomaly ? 'Аномалия устранена' : 'Аномалия 0%')
+                                    : 'Загрузка данных'}
                               </Badge>
                             </td>
                             <td>
@@ -455,7 +477,14 @@ export default function LogsPage({ dataset = null }) {
                             <td className="num">{e.rows != null ? fmtNum(e.rows) : '—'}</td>
                             <td className="nowrap">{uploadPeriodLabel(e)}</td>
                             <td>
-                              <Badge tone={statusTone(e.status)} dot>{statusLabel(e.status)}</Badge>
+                              <Badge
+                                tone={isAnomaly ? (isResolvedAnomaly ? 'green' : 'amber') : statusTone(e.status)}
+                                dot
+                              >
+                                {isAnomaly
+                                  ? (isResolvedAnomaly ? 'устранено' : 'аномалия')
+                                  : statusLabel(e.status)}
+                              </Badge>
                             </td>
                             <td>
                               <span className="logs-message" title={e.message || ''}>{e.message || '—'}</span>

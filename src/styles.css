@@ -2898,6 +2898,44 @@ h1, h2, h3, p {
   gap: 5px;
 }
 
+/* Аномалии 0% выполнения в «Логе загрузок»: подсветка строк */
+.upload-logs-table tr.is-anomaly td {
+  background: rgba(251, 146, 60, 0.1);
+  border-top-color: rgba(251, 146, 60, 0.2);
+  border-bottom-color: rgba(251, 146, 60, 0.2);
+}
+
+.upload-logs-table tr.is-anomaly td:first-child {
+  box-shadow: inset 3px 0 0 #fb923c;
+}
+
+.upload-logs-table tr.is-anomaly .logs-message {
+  color: #fdba74;
+  font-weight: 650;
+  white-space: normal;
+}
+
+.upload-logs-table tr.is-anomaly.is-resolved td {
+  background: rgba(52, 211, 153, 0.06);
+  border-top-color: rgba(52, 211, 153, 0.16);
+  border-bottom-color: rgba(52, 211, 153, 0.16);
+}
+
+.upload-logs-table tr.is-anomaly.is-resolved td:first-child {
+  box-shadow: inset 3px 0 0 #34d399;
+}
+
+.upload-logs-table tr.is-anomaly.is-resolved .logs-message {
+  color: #86efac;
+  font-weight: 500;
+}
+
+.logs-anomaly-tab.is-active {
+  color: #fdba74;
+  border-color: rgba(251, 146, 60, 0.4);
+  background: rgba(251, 146, 60, 0.12);
+}
+
 .logs-status-chip.tone-red {
   border-color: rgba(248, 113, 113, 0.35);
 }

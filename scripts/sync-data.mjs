@@ -32,6 +32,7 @@ import { loadShiftCache, mskStamp } from './shifts.mjs';
 import { buildMpspData } from './mpsp.mjs';
 import { SCHEDULE_THRESHOLDS } from './schedule-violations.mjs';
 import { assignedToQueueAtOf, loadChatArrivals } from './chat-arrivals.mjs';
+import { syncDatasetAnomalyLogs } from './data-anomalies.mjs';
 
 const DESKTOP = path.resolve(ROOT, '..');
 const VIOLATIONS_DIR = path.join(DESKTOP, 'Нарушения', 'data');
@@ -1124,6 +1125,18 @@ export function buildDataset() {
 
   fs.mkdirSync(path.dirname(OUT_FILE), { recursive: true });
   fs.writeFileSync(OUT_FILE, JSON.stringify(dataset), 'utf8');
+  // Аномалии «0% выполнения» в «Чатах» и МПСП — в «Лог загрузок» (с подсветкой).
+  try {
+    const anomalyResult = syncDatasetAnomalyLogs(dataset);
+    if (anomalyResult.logged) {
+      console.log(`[sync] Лог загрузок: новых аномалий 0% выполнения — ${anomalyResult.logged}`);
+    }
+    if (anomalyResult.resolved) {
+      console.log(`[sync] Лог загрузок: аномалий устранено — ${anomalyResult.resolved}`);
+    }
+  } catch (err) {
+    console.warn(`[sync] Не удалось записать аномалии в лог загрузок: ${String(err?.message || err).slice(0, 180)}`);
+  }
 
   const sizeMb = (fs.statSync(OUT_FILE).size / 1024 / 1024).toFixed(2);
   console.log(`[sync] dataset.json собран за ${Date.now() - started} мс (${sizeMb} МБ)`);

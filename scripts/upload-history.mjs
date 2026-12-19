@@ -858,6 +858,10 @@ export async function processUploadedFile({
         missingFields: printedResult.missingFields,
         items: printedResult.items,
         rows: printedResult.printedRows,
+        escalations: {
+          chats: printedResult.escalationChats || [],
+          errors: printedResult.escalationErrors || [],
+        },
       },
     } : {}),
     importedFile,
@@ -891,6 +895,9 @@ export async function processUploadedFile({
         fallbackChats: printedResult.fallbackChats,
         canEnrich: printedResult.canEnrich,
         timings: printedResult.timingsCount,
+        escalationsCount: (printedResult.escalationChats || []).length,
+        escalationChats: printedResult.escalationChats || [],
+        escalationErrors: (printedResult.escalationErrors || []).slice(0, 50),
         enrichmentErrors: printedResult.enrichmentErrors.slice(0, 50),
       },
     } : {}),
@@ -903,6 +910,7 @@ export async function processUploadedFile({
       : '—';
     message = `Печатная форма «Список чатов»: чатов ${printedResult.rowsCount}, проанализировано ${printedResult.enrichedChats}`
       + `${printedResult.fallbackChats ? `, по данным формы ${printedResult.fallbackChats}` : ''}; `
+      + `эскалаций на 2л ${(printedResult.escalationChats || []).length}; `
       + `загружено срезов ${importedSnapshots} за ${daysText}, таймингов чатов ${printedResult.timingsCount}`;
   } else if (importedSnapshots > 0) {
     message = `Загружено срезов: ${importedSnapshots} за ${importedDays.length} дн. (${importedDays[0]}${importedDays.length > 1 ? `–${importedDays[importedDays.length - 1]}` : ''}), операторов ${normalized.operatorsCount}, строк ${table.rows.length}`;
@@ -922,6 +930,7 @@ export async function processUploadedFile({
     ...(printedResult ? {
       enrichedChats: printedResult.enrichedChats,
       fallbackChats: printedResult.fallbackChats,
+      escalationsCount: (printedResult.escalationChats || []).length,
     } : {}),
     fileId: id,
     message,
@@ -935,6 +944,8 @@ export async function processUploadedFile({
     importedSnapshots,
     importedDays,
     importedChatTimings,
+    escalationsCount: printedResult ? (printedResult.escalationChats || []).length : 0,
+    escalationChats: printedResult?.escalationChats || [],
     analysisFile: summary.analysisFile,
     importedFile,
   };
