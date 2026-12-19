@@ -113,6 +113,7 @@ const KPI_GROUP_ID_BY_NAME = new Map(KPI_EDO_1L_GROUPS.map((g) => [g.name.toLowe
 export const KPI_DIR = path.join(DATA_DIR, 'kpi');
 export const KPI_LATEST_FILE = path.join(KPI_DIR, 'latest.json');
 export const KPI_HISTORY_DIR = path.join(HISTORY_DIR, 'kpi');
+export const KPI_MONTH_HISTORY_DIR = path.join(KPI_HISTORY_DIR, 'months');
 export const KPI_SYNC_STATE_FILE = path.join(DATA_DIR, 'kpi-sync-state.json');
 const KPI_ROOT_LOCK_FILE = path.join(DATA_DIR, '.kpi-root.lock');
 
@@ -618,6 +619,33 @@ async function fetchKpiPageHtml(url, cookieHeader) {
 function kpiMonthParam(now = new Date()) {
   const day = mskStamp(now).day; // YYYY-MM-DD
   return `${day.slice(2, 4)}.${day.slice(5, 7)}`;
+}
+
+/** Приводит месяц KPI к YYYY-MM: принимает 2026-09 или 26.09. */
+export function normalizeKpiMonth(value) {
+  const s = String(value || '').trim();
+  let m = /^(\d{4})-(\d{1,2})$/.exec(s);
+  if (m) {
+    const month = Number(m[2]);
+    if (month >= 1 && month <= 12) return `${m[1]}-${String(month).padStart(2, '0')}`;
+  }
+  m = /^(\d{2})\.(\d{1,2})$/.exec(s);
+  if (m) {
+    const month = Number(m[2]);
+    if (month >= 1 && month <= 12) return `${2000 + Number(m[1])}-${String(month).padStart(2, '0')}`;
+  }
+  throw new Error(`Некорректный месяц KPI: ${value} (ожидается 2026-09 или 26.09)`);
+}
+
+export function kpiPageUrlForMonth(month, baseUrl = KPI_PAGE_URL) {
+  const normalized = normalizeKpiMonth(month);
+  try {
+    const u = new URL(baseUrl);
+    u.searchParams.set('month', `${normalized.slice(2, 4)}.${normalized.slice(5, 7)}`);
+    return u.toString();
+  } catch {
+    return `${KPI_PAGE_URL}&month=${normalized.slice(2, 4)}.${normalized.slice(5, 7)}`;
+  }
 }
 
 function buildGroupPageUrl(url, now = new Date()) {
@@ -1350,8 +1378,54 @@ export function loadKpiLatest() {
 export function loadKpiSnapshotForDay(day) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day || ''))) return null;
   const data = readJsonFile(path.join(KPI_HISTORY_DIR, `${day}.json`), null);
-  if (!data || !Array.isArray(data.employees)) return null;
-  return data;
+  if (data && Array.isArray(data.employees)) return data;
+  // Для исторических месяцев — месячный снимок data/history/kpi/months/<YYYY-MM>.json.
+  const monthData = readJsonFile(path.join(KPI_MONTH_HISTORY_DIR, `${String(day).slice(0, 7)}.json`), null);
+  if (monthData && Array.isArray(monthData.employees)) return monthData;
+  return null;
+}
+
+/** Сохраняет исторический месячный KPI-снимок (не затирая текущий latest.json). */
+export function saveKpiMonthSnapshot(snapshot) {
+  const start = String(snapshot?.period?.dateStart || '');
+  const month = /^\d{4}-\d{2}/.test(start) ? start.slice(0, 7) : null;
+  if (!month) throw new Error('В KPI-снимке не указан период (period.dateStart)');
+  const file = path.join(KPI_MONTH_HISTORY_DIR, `${month}.json`);
+  writeJsonFile(file, snapshot);
+  return file;
+}
+
+/**
+ * Загружает KPI FG/CSAT за произвольный исторический месяц по URL
+ * https://online.saby.ru/page/kpi-employees?scheme=4893&month=YY.MM
+ * и сохраняет снимок в data/history/kpi/months/<YYYY-MM>.json.
+ */
+export async function syncKpiMonthFromSaby({
+  month, cookies = null, includeDetails = true, logSuccess = true,
+} = {}) {
+  const normalized = normalizeKpiMonth(month);
+  const url = kpiPageUrlForMonth(normalized);
+  const snapshot = await fetchKpiFromSaby({ url, cookies, includeDetails });
+  const periodStart = String(snapshot?.period?.dateStart || '');
+  if (periodStart.slice(0, 7) !== normalized) {
+    throw new Error(
+      `KPI-страница за ${normalized} вернула период ${periodStart || '—'}…${snapshot?.period?.dateEnd || '—'}`,
+    );
+  }
+  saveKpiMonthSnapshot(snapshot);
+  if (logSuccess) {
+    const fg = snapshot.stats.fg;
+    const csat = snapshot.stats.csat;
+    log(
+      `KPI за ${normalized} сохранены: сотрудников ${snapshot.stats.total} (групп ${snapshot.meta?.groupCount ?? '?'}), ` +
+      `FG ≥ ${fg.threshold} — ${fg.met} из ${fg.count}` +
+      `${fg.partial ? `, частично 80–90 — ${fg.partial}` : ''}` +
+      `${fg.share != null ? ` (${fg.share}%)` : ''}, ` +
+      `CSAT ≥ ${String(csat.threshold).replace('.', ',')} — ${csat.met} из ${csat.count}` +
+      `${csat.share != null ? ` (${csat.share}%)` : ''}; период ${snapshot.period?.dateStart}…${snapshot.period?.dateEnd}`,
+    );
+  }
+  return snapshot;
 }
 
 /** Относится ли период KPI-схемы снимка к указанному дню. */
@@ -1433,11 +1507,30 @@ export async function syncKpiIfStale({
   }
 }
 
+function parseCliMonths(argv = []) {
+  const raw = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = String(argv[i] || '');
+    if (arg.startsWith('--months=')) raw.push(...arg.slice(9).split(','));
+    else if (arg === '--months' && argv[i + 1]) { raw.push(...String(argv[i + 1]).split(',')); i += 1; }
+    else if (arg.startsWith('--month=')) raw.push(arg.slice(8));
+    else if (arg === '--month' && argv[i + 1]) { raw.push(String(argv[i + 1])); i += 1; }
+  }
+  return [...new Set(raw.map((m) => m.trim()).filter(Boolean).map(normalizeKpiMonth))];
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   (async () => {
     try {
-      await syncKpiFromSaby();
+      const cliMonths = parseCliMonths(process.argv.slice(2));
+      if (cliMonths.length) {
+        for (const month of cliMonths) {
+          await syncKpiMonthFromSaby({ month });
+        }
+      } else {
+        await syncKpiFromSaby();
+      }
       const build = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'sync-data.mjs')], {
         cwd: ROOT,
         encoding: 'utf8',
