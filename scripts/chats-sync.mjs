@@ -219,8 +219,19 @@ async function syncOneLine({
   }
 
   const rows = [];
+  const isClosedBeforeChat = (chat, closed) => {
+    const closedAt = String(closed?.closedAt || '').trim();
+    if (!closedAt) return false;
+    const activeStamp = [chat?.lastMessageAt, chat?.takenAt]
+      .map((v) => String(v || '').trim())
+      .filter(Boolean)
+      .sort()
+      .at(-1) || '';
+    // Если активность чата позже закрытия — это возобновлённый чат, он снова в работе.
+    return !activeStamp || activeStamp <= closedAt;
+  };
   for (const op of activeCandidates) {
-    const w = op.inWork;
+    let w = op.inWork;
     const c = op.closed;
     const personal = countersByUuid.get(op.uuid);
     const personalFailed = countersByUuid.has(op.uuid) && personal === null;
@@ -230,6 +241,21 @@ async function syncOneLine({
     const chatsFailed = chatsByUuid.has(op.uuid) && chatsByUuid.get(op.uuid) === null;
     const closedChats = closedByUuid.has(op.uuid) ? closedByUuid.get(op.uuid) : [];
     const closedFailed = closedByUuid.has(op.uuid) && closedByUuid.get(op.uuid) === null;
+
+    // Защита от задержки виджета Saby: чат, уже закрытый сотрудником или
+    // переданный дальше (есть в closedChats без более поздней активности),
+    // не должен оставаться в «Чатах в работе» оператора.
+    const closedRegistryByUuid = new Map(
+      (Array.isArray(closedChats) ? closedChats : [])
+        .filter((item) => item?.uuid)
+        .map((item) => [String(item.uuid).toLowerCase(), item]),
+    );
+    const activeChatObjects = chatObjects.filter((chat) => {
+      const closed = closedRegistryByUuid.get(String(chat?.uuid || '').toLowerCase());
+      return !closed || !isClosedBeforeChat(chat, closed);
+    });
+    const droppedActive = chatObjects.length - activeChatObjects.length;
+    if (droppedActive > 0) w = Math.max(0, w - droppedActive);
 
     const u = personal?.['Неотвеченные']?.cnt || 0;
     const overdue = personal?.['Неотвеченные']?.expired || 0;
@@ -255,8 +281,8 @@ async function syncOneLine({
       dept: op.dept,
       deptId: op.deptId,
       position: op.position,
-      chats: chatObjects.map((c) => c.id),
-      chatDetails: chatObjects,
+      chats: activeChatObjects.map((c) => c.id),
+      chatDetails: activeChatObjects,
       closedChats: Array.isArray(closedChats) ? closedChats : [],
     });
   }

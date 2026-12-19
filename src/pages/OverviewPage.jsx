@@ -1558,12 +1558,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
 
       {activeChatLineKey ? (
         <Card className="chat-banner">
-          <div className="chat-banner-title">
-            <span className="chat-banner-icon">
-              <MessageSquare size={16} />
-            </span>
-            Чаты
-          </div>
+          <div className="chat-banner-title">Чаты</div>
           <div className="chat-banner-row">
             <div className="chat-banner-tiles">
               {chatTiles.map(({ key, value, icon: Icon }) => (

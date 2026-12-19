@@ -517,6 +517,56 @@ function isOperatorActiveInSlice(row) {
   return false;
 }
 
+function snapshotMomentMs(snap) {
+  const moment = parseSnapshotMoment(snap);
+  if (!moment) return null;
+  return parseTimingMs(`${moment.day}T${moment.fullLabel}+03:00`);
+}
+
+function timingSessionStartMs(t) {
+  for (const key of ['takenAt', 'sessionStartAt', 'sessionStartRaw', 'lineArrivalAt']) {
+    const ms = parseTimingMs(t?.[key]);
+    if (ms != null) return ms;
+  }
+  return null;
+}
+
+function timingSessionEndMs(t) {
+  for (const key of ['closedAt', 'sessionEndAt', 'sessionEndRaw', 'segmentEndAt', 'segmentEndRaw']) {
+    const ms = parseTimingMs(t?.[key]);
+    if (ms != null) return ms;
+  }
+  return null;
+}
+
+/**
+ * Чат считается «в работе» на момент среза, только если его последняя
+ * сессия (начавшаяся не позже среза) ещё не закрыта и не передана.
+ * Это убирает из виджета «Операторы онлайн» чаты, которые Saby мог
+ * показать в списке оператора с задержкой: закрытые сотрудником или
+ * переданные на 2-ю линию (как 31536022 и 31534740 у Белякова Андрея).
+ */
+function isChatActiveAtSnapshot(chat, momentMs, timingsById) {
+  if (!chat) return false;
+  const id = String(chat.id || '');
+  if (!id || momentMs == null) return true;
+  const list = timingsById.get(id) || [];
+  if (!list.length) return true;
+  const sorted = [...list].sort(compareTimingSessions);
+  const relevant = sorted.filter((t) => {
+    const startMs = timingSessionStartMs(t);
+    return startMs == null || startMs <= momentMs;
+  });
+  if (!relevant.length) return true;
+  const last = relevant[relevant.length - 1];
+  let endMs = timingSessionEndMs(last);
+  if (endMs == null && (last?.status === 'closed' || last?.status === 'transferred')) {
+    endMs = parseTimingMs(last?.lastMessageAt);
+  }
+  if (endMs != null && endMs <= momentMs) return false;
+  return true;
+}
+
 function calcTimeMetric(list, key, target = null) {
   const values = list
     .map((t) => t[key])
@@ -1374,14 +1424,37 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const operatorRows = useMemo(() => {
     const byKey = new Map(operatorDay.map((e) => [e.key, e]));
     const byName = new Map(operatorDay.map((e) => [e.op, e]));
+    const momentMs = snapshotMomentMs(latestSnap);
     // В «Операторах онлайн» показываем только тех, у кого идёт рабочая смена
     // (есть активные чаты/счётчики). Закончившие смену сотрудники с одними
     // «Завершёнными» за день остаются в истории/деталях, но не в этом виджете.
-    return latestRows.filter(isOperatorActiveInSlice).map((o) => {
-      const stat = (o.uuid && byKey.get(o.uuid)) || byName.get(o.op) || emptyStat(o.op, o.uuid);
-      return { ...o, stat, groupName: rowGroupOf(o) };
-    });
-  }, [latestRows, operatorDay, nameToGroup]);
+    // Список «Чаты в работе» дополнительно сверяем с таймингами: закрытые
+    // сотрудником и переданные на 2л чаты не должны висеть как активные.
+    return latestRows
+      .map((o) => {
+        const rawChats = Array.isArray(o.chats) ? o.chats.map(String) : [];
+        const detailsById = new Map((o.chatDetails || []).map((c) => [String(c.id), c]));
+        const sourceIds = rawChats.length
+          ? rawChats
+          : (o.chatDetails || []).map((c) => String(c.id)).filter(Boolean);
+        const activeIds = sourceIds.filter((id) => (
+          isChatActiveAtSnapshot(detailsById.get(id) || { id }, momentMs, timingsById)
+        ));
+        const activeDetails = (o.chatDetails || []).filter((chat) => (
+          isChatActiveAtSnapshot(chat, momentMs, timingsById)
+        ));
+        const dropped = sourceIds.length - activeIds.length;
+        const nextW = sourceIds.length && dropped > 0
+          ? Math.min(Number(o.w) || 0, activeIds.length)
+          : (Number(o.w) || 0);
+        return { ...o, chats: activeIds, chatDetails: activeDetails, w: nextW };
+      })
+      .filter(isOperatorActiveInSlice)
+      .map((o) => {
+        const stat = (o.uuid && byKey.get(o.uuid)) || byName.get(o.op) || emptyStat(o.op, o.uuid);
+        return { ...o, stat, groupName: rowGroupOf(o) };
+      });
+  }, [latestRows, operatorDay, nameToGroup, latestSnap, timingsById]);
 
   // «Операторы онлайн»: высота списка подстраивается под число строк, но не
   // больше 5 строк — при большем числе операторов список скроллится, а высота
