@@ -456,7 +456,9 @@ export function computeDayCoverage(timings, day) {
   const nightHours = nightList.filter((h) => hours.has(h)).length;
   let status = 'full';
   if (hoursCount < 12) status = 'partial';
-  else if (nightHours < 12) status = 'night_gap';
+  // Полный день: данные практически за весь день (допускаем 1–3 «пустых»
+  // ночных часа без активности, например выгрузка за весь день 4.12).
+  else if (hoursCount < 20 || nightHours < 9) status = 'night_gap';
   return {
     status,
     hours: hoursCount,
@@ -1117,6 +1119,22 @@ export function ensureMpspSnapshots({
   employeeGroups = [], warnings = [], now = new Date(),
 }) {
   const existing = loadMpspSnapshots();
+  // Показатели зафиксированных снимков не перезаписываем, но эвристику
+  // покрытия дня для календаря пересчитываем по актуальным таймингам.
+  for (const [day, snap] of existing) {
+    const nextCoverage = computeDayCoverage(timings, day);
+    if (nextCoverage.status === 'none') continue;
+    if (
+      snap.coverage?.status !== nextCoverage.status
+      || snap.coverage?.hours !== nextCoverage.hours
+      || snap.coverage?.nightHours !== nextCoverage.nightHours
+      || snap.coverage?.dayHours !== nextCoverage.dayHours
+    ) {
+      const updated = { ...snap, coverage: nextCoverage };
+      saveMpspSnapshot(updated);
+      existing.set(day, updated);
+    }
+  }
   const closedDays = new Set(existing.keys());
   for (const t of timings || []) {
     const d = timingDayOf(t);

@@ -40,8 +40,8 @@ import {
 import { CHAT_METRICS, CHAT_METRIC_KEYS } from '../lib/constants';
 import { handoffMeta, summarizeOperatorDay } from '../lib/analytics';
 import {
-  PERIOD_OPTIONS, anchorFromDay, anchorToDay, buildRangeSeries, chartStepMinutesForDays,
-  monthLabelRu, rangeDaysCount, rangeForAnchor,
+  PERIOD_OPTIONS, anchorFromDay, anchorToDay, buildEventTimelineSnapshots, buildRangeSeries,
+  chartStepMinutesForDays, monthLabelRu, rangeDaysCount, rangeForAnchor,
 } from '../lib/chatFilters';
 import { usePersistentState } from '../lib/persistentState';
 import { fmtDate, fmtDateShort, fmtDateTime, fmtDayLabel, fmtDuration, fmtNum, fmtRange, initials } from '../lib/format';
@@ -695,15 +695,52 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
 
   const rangeLabel = isSingleDay ? fmtDayLabel(rangeStart) : fmtRange(rangeStart, rangeEnd);
 
-  // Наличие срезов по дням для календаря выбора периода.
+  // Покрытие дней для календаря выбора периода. Для загруженных исторических
+  // дней считаем часы покрытия по событиям таймингов (как в календаре МПСП,
+  // с допуском на 1–3 «пустых» ночных часа), для живых/CSV срезов — по часам
+  // наблюдавшихся срезов (день считается полным при покрытии ≥ 12 часов).
+  const timingHoursByDay = useMemo(() => {
+    const map = new Map();
+    const stampKeys = [
+      'createdAt', 'takenAt', 'answeredAt', 'closedAt', 'lastMessageAt', 'solutionAt',
+      'reactionStartAt', 'lineArrivalAt', 'sessionStartAt', 'sessionStartRaw',
+      'sessionEndAt', 'sessionEndRaw', 'segmentEndAt', 'segmentEndRaw', 'escalatedAt',
+    ];
+    for (const t of chatTimings || []) {
+      for (const key of stampKeys) {
+        const ms = parseTimingMs(t?.[key]);
+        if (ms == null) continue;
+        const msk = new Date(ms + 3 * 60 * 60 * 1000);
+        const day = msk.toISOString().slice(0, 10);
+        if (!map.has(day)) map.set(day, new Set());
+        map.get(day).add(msk.getUTCHours());
+      }
+    }
+    return map;
+  }, [chatTimings]);
   const chatCoverageById = useMemo(() => {
     const map = new Map();
     for (const snap of snapshots) {
       const day = snap?.day;
       if (!day) continue;
-      const prev = map.get(day) || { count: 0, live: 0 };
+      const prev = map.get(day) || {
+        count: 0,
+        live: 0,
+        csv: 0,
+        upload: 0,
+        completeUpload: false,
+        hours: new Set(),
+      };
       prev.count += 1;
-      if (snap.source === 'live') prev.live += 1;
+      if (snap.source === 'upload') {
+        prev.upload += 1;
+        if (snap.complete !== false) prev.completeUpload = true;
+      } else {
+        if (snap.source === 'live') prev.live += 1;
+        else prev.csv += 1;
+        const m = /^\d{4}-\d{2}-\d{2}[ T](\d{2}):/.exec(String(snap.ts || ''));
+        if (m) prev.hours.add(Number(m[1]));
+      }
       map.set(day, prev);
     }
     return map;
@@ -711,16 +748,28 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const chatDayStatus = (day) => {
     const info = chatCoverageById.get(day);
     if (!info) return 'none';
-    return info.live >= 300 ? 'full' : 'partial';
+    const hasIntraday = info.live > 0 || info.csv > 0;
+    if (hasIntraday) return info.hours.size >= 12 ? 'full' : 'partial';
+    const uploadHours = timingHoursByDay.get(day);
+    if (uploadHours?.size) {
+      if (uploadHours.size < 12) return 'partial';
+      const nightList = [0, 1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23];
+      const nightHours = nightList.filter((h) => uploadHours.has(h)).length;
+      if (uploadHours.size >= 20 && nightHours >= 9) return 'full';
+      return 'night_gap';
+    }
+    return info.completeUpload ? 'full' : 'partial';
   };
   const CHAT_STATUS_LABELS = {
     none: 'данных нет',
-    partial: 'неполный день / загрузка',
+    partial: 'неполный день',
+    night_gap: 'нет ночных данных 20–24, 0–8',
     full: 'данные за день',
   };
   const CHAT_CAL_LEGEND = [
     { status: 'none', label: 'нет данных' },
-    { status: 'partial', label: 'неполный день / загрузка' },
+    { status: 'partial', label: 'неполный день' },
+    { status: 'night_gap', label: 'нет ночных данных 20–24, 0–8' },
     { status: 'full', label: 'данные за день' },
   ];
 
@@ -953,21 +1002,66 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     return map;
   }, [scopedTimings]);
 
+  // Для исторических дней, где есть только один снимок печатной формы на
+  // 23:59 (без живых/CSV срезов), строим внутридневную динамику по событиям
+  // таймингов чатов (создание/взятие/ответ/закрытие, шаг 10 минут).
+  const chartTimeline = useMemo(() => {
+    const snapsByDay = new Map();
+    for (const snap of scopedSnapshots) {
+      const day = snap?.day;
+      if (!day) continue;
+      if (!snapsByDay.has(day)) snapsByDay.set(day, []);
+      snapsByDay.get(day).push(snap);
+    }
+    const timingsByDay = new Map();
+    for (const t of scopedTimings) {
+      const day = t.day || String(t.closedAt || t.takenAt || t.createdAt || '').slice(0, 10);
+      if (!day || day < rangeStart || day > rangeEnd) continue;
+      if (!timingsByDay.has(day)) timingsByDay.set(day, []);
+      timingsByDay.get(day).push(t);
+    }
+    const syntheticDays = [];
+    const syntheticSnapshots = [];
+    for (const [day, daySnaps] of snapsByDay.entries()) {
+      const uploadOnly = daySnaps.length > 0 && daySnaps.every((snap) => snap.source === 'upload');
+      if (!uploadOnly) continue;
+      const dayTimings = timingsByDay.get(day) || [];
+      if (!dayTimings.length) continue;
+      const built = buildEventTimelineSnapshots({ day, timings: dayTimings, stepMinutes: 10 });
+      if (!built.length) continue;
+      syntheticDays.push(day);
+      syntheticSnapshots.push(...built);
+    }
+    if (!syntheticDays.length) {
+      return { snapshots: scopedSnapshots, eventDays: [], stepMinutes: 10 };
+    }
+    const syntheticSet = new Set(syntheticDays);
+    const combined = [
+      ...scopedSnapshots.filter((snap) => !syntheticSet.has(snap.day)),
+      ...syntheticSnapshots,
+    ].sort((a, b) => String(a.ts || '').localeCompare(String(b.ts || '')));
+    return { snapshots: combined, eventDays: syntheticDays.sort(), stepMinutes: 10 };
+  }, [scopedSnapshots, scopedTimings, rangeStart, rangeEnd]);
+
+  const eventTimelineDays = chartTimeline.eventDays;
+  const eventTimelineActive = eventTimelineDays.length > 0;
+
   const chartSnapshots = useMemo(() => {
-    if (!metrics.includes('resumed')) return scopedSnapshots;
+    const baseSnapshots = chartTimeline.snapshots;
+    if (!metrics.includes('resumed')) return baseSnapshots;
     if (!isSingleDay) {
-      return scopedSnapshots.map((snap) => ({
+      return baseSnapshots.map((snap) => ({
         ...snap,
         totals: { ...(snap.totals || {}), resumed: 0 },
       }));
     }
-    return scopedSnapshots.map((snap, idx) => {
+    return baseSnapshots.map((snap, idx) => {
       const dayMap = resumedByDay.get(snap.day);
       let value = 0;
       if (dayMap && dayMap.size) {
         const snapMs = parseTimingMs(snap.iso || snap.ts);
-        const prevSnap = idx > 0 && scopedSnapshots[idx - 1]?.day === snap.day
-          ? scopedSnapshots[idx - 1]
+        const prevSnap = idx > 0 && baseSnapshots[idx - 1]?.day === snap.day
+          ? baseSnapshots[idx - 1]
           : null;
         const prevMs = prevSnap ? parseTimingMs(prevSnap.iso || prevSnap.ts) : null;
         for (const ms of dayMap.values()) {
@@ -976,7 +1070,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       }
       return { ...snap, totals: { ...(snap.totals || {}), resumed: value } };
     });
-  }, [scopedSnapshots, resumedByDay, metrics, isSingleDay]);
+  }, [chartTimeline, resumedByDay, metrics, isSingleDay]);
 
   const series = useMemo(() => {
     const base = buildRangeSeries(chartSnapshots, rangeStart, rangeEnd, metrics);
@@ -1320,50 +1414,105 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const detailItemsAll = useMemo(() => {
     if (!latestSnap) return [];
     const items = [];
-    if (!group && selectedEmployees.length === 0) {
-      for (const chat of latestSnap.queueChats || []) {
-        items.push({
-          ...chat,
-          status: 'new',
-          operatorUuid: null,
-          operatorName: '',
-          operatorDept: '',
-          operatorGroup: '',
-          time: chat.createdAt || chat.lastMessageAt || '',
-        });
+    if (latestSnap.source === 'upload' && scopedTimings.length) {
+      // Историческая загрузка: «Детализация по времени» и «Детализация чатов»
+      // строятся из одних и тех же таймингов выбранной линии/периода, поэтому
+      // таблица чатов не пустеет и поддерживает статусы/возобновления.
+      const byChat = new Map();
+      for (const t of scopedTimings) {
+        if (!t) continue;
+        const id = String(t.id || t.uuid || t.key || '');
+        if (!id) continue;
+        const prev = byChat.get(id);
+        const rank = (timing) => (timing?.status === 'closed' ? 2 : 1);
+        if (!prev || rank(t) >= rank(prev)) byChat.set(id, t);
       }
-    }
-    for (const row of latestRows) {
-      const base = {
-        operatorUuid: row.uuid || null,
-        operatorName: row.op,
-        operatorDept: row.dept || '',
-        operatorGroup: row.dept || nameToGroup.get(row.op) || '',
-      };
-      for (const chat of row.chatDetails || []) {
-        const status = chat.parent === 'queue'
-          ? 'new'
-          : chat.parent === 'unanswered'
-            ? 'unanswered'
-            : chat.parent === 'answered'
+      for (const t of byChat.values()) {
+        const timingStatus = String(t.status || '');
+        const status = timingStatus === 'closed'
+          ? 'closed'
+          : timingStatus === 'transferred'
+            ? 'transferred'
+            : timingStatus === 'answered'
               ? 'answered'
-              : (chat.answer ? 'answered' : 'unanswered');
+              : timingStatus === 'new'
+                ? 'new'
+                : (timingStatus || 'closed');
+        const time = t.closedAt
+          || (status === 'transferred'
+            ? (t.sessionEndRaw || t.escalatedAt || t.solutionAt || t.lastMessageAt)
+            : null)
+          || t.sessionEndRaw
+          || t.segmentEndRaw
+          || t.answeredAt
+          || t.takenAt
+          || t.lastMessageAt
+          || t.createdAt
+          || '';
         items.push({
-          ...chat,
-          ...base,
+          id: String(t.id || ''),
+          uuid: t.uuid || '',
+          client: t.client || '',
+          counterparty: t.counterparty || '',
+          channel: t.channel || '',
+          createdAt: t.createdAt || null,
+          takenAt: t.takenAt || null,
+          closedAt: t.closedAt || null,
+          lastMessageAt: t.lastMessageAt || null,
           status,
-          time: chat.takenAt || chat.lastMessageAt || chat.createdAt || '',
+          time,
+          operatorUuid: t.operatorUuid || null,
+          operatorName: t.operatorName || '',
+          operatorDept: t.operatorDept || '',
+          operatorGroup: t.operatorDept || nameToGroup.get(t.operatorName) || '',
         });
       }
-      for (const chat of row.closedChats || []) {
-        const closedDay = String(chat.closedAt || '').slice(0, 10);
-        if (chat.closedAt && (closedDay < rangeStart || closedDay > rangeEnd)) continue;
-        items.push({
-          ...chat,
-          ...base,
-          status: 'closed',
-          time: chat.closedAt || '',
-        });
+    } else {
+      if (!group && selectedEmployees.length === 0) {
+        for (const chat of latestSnap.queueChats || []) {
+          items.push({
+            ...chat,
+            status: 'new',
+            operatorUuid: null,
+            operatorName: '',
+            operatorDept: '',
+            operatorGroup: '',
+            time: chat.createdAt || chat.lastMessageAt || '',
+          });
+        }
+      }
+      for (const row of latestRows) {
+        const base = {
+          operatorUuid: row.uuid || null,
+          operatorName: row.op,
+          operatorDept: row.dept || '',
+          operatorGroup: row.dept || nameToGroup.get(row.op) || '',
+        };
+        for (const chat of row.chatDetails || []) {
+          const status = chat.parent === 'queue'
+            ? 'new'
+            : chat.parent === 'unanswered'
+              ? 'unanswered'
+              : chat.parent === 'answered'
+                ? 'answered'
+                : (chat.answer ? 'answered' : 'unanswered');
+          items.push({
+            ...chat,
+            ...base,
+            status,
+            time: chat.takenAt || chat.lastMessageAt || chat.createdAt || '',
+          });
+        }
+        for (const chat of row.closedChats || []) {
+          const closedDay = String(chat.closedAt || '').slice(0, 10);
+          if (chat.closedAt && (closedDay < rangeStart || closedDay > rangeEnd)) continue;
+          items.push({
+            ...chat,
+            ...base,
+            status: 'closed',
+            time: chat.closedAt || '',
+          });
+        }
       }
     }
     // Если чат возобновлялся (несколько сессий), в списке оставляем одну строку
@@ -1373,7 +1522,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       const list = timingsById.get(String(item.id)) || [];
       const sorted = [...list].sort(compareTimingSessions);
       const sessionNumbers = new Set(sorted.map((t) => Number(t.session) || 1));
-      const hasResume = sorted.length > 1 && (sorted.some((t) => t.resumed) || sessionNumbers.size > 1);
+      const hasResume = sorted.some((t) => Boolean(t.resumed))
+        || (sorted.length > 1 && sessionNumbers.size > 1);
       if (!hasResume) {
         return { ...item, sessionTimings: sorted, hasResume: false };
       }
@@ -1425,7 +1575,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
         sessionCount: Math.max(1, sessionNumbers.size),
       };
     });
-  }, [latestSnap, latestRows, group, selectedEmployees, nameToGroup, rangeStart, rangeEnd, timingsById]);
+  }, [latestSnap, latestRows, scopedTimings, group, selectedEmployees, nameToGroup, rangeStart, rangeEnd, timingsById]);
 
   const detailItems = useMemo(() => {
     const list = detailItemsAll.filter((item) => {
@@ -1942,6 +2092,9 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const lineMetrics = metrics.filter((m) => m !== 'completed');
   const showCompletedCandles = hasCompletedMetric && isSingleDay;
   const showCompletedBars = hasCompletedMetric && !isSingleDay;
+  const eventDaysLabel = eventTimelineDays.length === 1
+    ? fmtDate(eventTimelineDays[0])
+    : eventTimelineDays.map((d) => `${d.slice(8, 10)}.${d.slice(5, 7)}`).join(', ');
   const showWorkBaseline = hasCompletedMetric && !metrics.includes('inProgress');
   const dynamicsTooltip = (props) => {
     const payload = (props?.payload || []).filter((item) => item?.dataKey !== 'completedCandleBase');
@@ -2192,8 +2345,11 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               </div>
             </>
           ) : null}
-          {hasCompletedMetric || !isSingleDay ? (
+          {hasCompletedMetric || !isSingleDay || eventTimelineActive ? (
             <div className="chart-note">
+              {eventTimelineActive
+                ? `${isSingleDay ? 'Исторический день' : 'Исторические дни'} ${eventDaysLabel}: динамика построена по событиям чатов (создание, взятие, ответ, закрытие; шаг ${chartTimeline.stepMinutes} мин). `
+                : ''}
               {!isSingleDay
                 ? `Период ${rangeDays} дн.: данные агрегированы с шагом ${chartStepLabel}. `
                 : ''}

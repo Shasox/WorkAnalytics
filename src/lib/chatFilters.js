@@ -11,7 +11,19 @@ export const PERIOD_OPTIONS = [
 ];
 
 const DAY_MS = 86400000;
+const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
 const pad2 = (n) => String(n).padStart(2, '0');
+
+function parseTimestampMs(value) {
+  if (value == null || value === '') return null;
+  let s = String(value).trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) s = `${s}T00:00:00+03:00`;
+  s = s.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00');
+  if (!/([zZ]|[+-]\d{2}:?\d{2})$/.test(s)) s += '+03:00';
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) ? ms : null;
+}
 
 export function parseDay(day) {
   const [y, m, d] = String(day || '').split('-').map(Number);
@@ -326,4 +338,115 @@ export function buildRangeSeries(snapshots, rangeStart, rangeEnd, metrics) {
       return row;
     });
   return rows;
+}
+
+/**
+ * Синтетическая внутридневная серия срезов для исторического загруженного дня,
+ * когда в датасете есть только один снимок печатной формы на 23:59 (или нет
+ * живых срезов). Состояния чатов восстанавливаются из таймингов по событиям:
+ * создание → постановка в очередь («Новые»), взятие → «Неотвеченные»/«Отвеченные»,
+ * ответ оператора, закрытие (накопительно «Завершённые») или передача на 2л.
+ */
+export function buildEventTimelineSnapshots({ day, timings, stepMinutes = 10 } = {}) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day || ''))) return [];
+  const list = (timings || []).filter(Boolean);
+  if (!list.length) return [];
+  const dayStartMs = parseTimestampMs(`${day}T00:00:00+03:00`);
+  if (dayStartMs == null) return [];
+  const lastPointMs = parseTimestampMs(`${day}T23:59:00+03:00`);
+  const chats = [];
+  for (const t of list) {
+    const tDay = String(t.day || '').slice(0, 10);
+    if (tDay && tDay !== day) continue;
+    const status = String(t.status || '');
+    let created = parseTimestampMs(t.createdAt)
+      ?? parseTimestampMs(t.sessionStartRaw)
+      ?? parseTimestampMs(t.sessionStartAt)
+      ?? parseTimestampMs(t.lineArrivalAt)
+      ?? parseTimestampMs(t.reactionStartAt)
+      ?? parseTimestampMs(t.takenAt)
+      ?? parseTimestampMs(t.answeredAt)
+      ?? parseTimestampMs(t.closedAt);
+    let taken = parseTimestampMs(t.takenAt)
+      ?? parseTimestampMs(t.sessionStartRaw)
+      ?? parseTimestampMs(t.sessionStartAt)
+      ?? parseTimestampMs(t.lineArrivalAt)
+      ?? parseTimestampMs(t.reactionStartAt);
+    let answered = parseTimestampMs(t.answeredAt);
+    let end = status === 'transferred'
+      ? (parseTimestampMs(t.escalatedAt)
+        ?? parseTimestampMs(t.sessionEndAt)
+        ?? parseTimestampMs(t.sessionEndRaw)
+        ?? parseTimestampMs(t.solutionAt)
+        ?? parseTimestampMs(t.closedAt))
+      : (parseTimestampMs(t.closedAt)
+        ?? parseTimestampMs(t.sessionEndAt)
+        ?? parseTimestampMs(t.sessionEndRaw)
+        ?? parseTimestampMs(t.solutionAt));
+    if (created == null) created = taken ?? answered ?? end;
+    if (taken == null && answered != null) taken = answered;
+    if (created != null && taken != null && taken < created) taken = created;
+    if (answered != null && taken != null && answered < taken) answered = taken;
+    if (answered != null && created != null && answered < created) answered = created;
+    if (end != null) {
+      if (taken != null && end < taken) end = taken;
+      if (answered != null && end < answered) end = answered;
+      if (created != null && end < created) end = created;
+    }
+    if (created == null) continue;
+    chats.push({ created, taken, answered, end, isDone: status === 'closed' });
+  }
+  if (!chats.length) return [];
+
+  const step = Math.max(1, Math.floor(Number(stepMinutes) || 10));
+  const stepMs = step * 60000;
+  const points = [];
+  for (let ms = dayStartMs; ms < dayStartMs + DAY_MS; ms += stepMs) points.push(ms);
+  if (points.length && lastPointMs != null && points[points.length - 1] < lastPointMs) {
+    points.push(lastPointMs);
+  }
+
+  return points.map((ms) => {
+    let queueNew = 0;
+    let unanswered = 0;
+    let answered = 0;
+    let completed = 0;
+    for (const chat of chats) {
+      if (ms < chat.created) continue;
+      if (chat.end != null && ms >= chat.end) {
+        if (chat.isDone) completed += 1;
+        continue;
+      }
+      if (chat.taken != null && ms >= chat.taken) {
+        if (chat.answered != null && ms >= chat.answered) answered += 1;
+        else unanswered += 1;
+      } else {
+        queueNew += 1;
+      }
+    }
+    const msk = new Date(ms + MSK_OFFSET_MS);
+    const datePart = `${msk.getUTCFullYear()}-${pad2(msk.getUTCMonth() + 1)}-${pad2(msk.getUTCDate())}`;
+    const timePart = `${pad2(msk.getUTCHours())}:${pad2(msk.getUTCMinutes())}:${pad2(msk.getUTCSeconds())}`;
+    return {
+      ts: `${datePart} ${timePart}`,
+      iso: new Date(ms).toISOString(),
+      day: datePart,
+      source: 'events',
+      generatedFromEvents: true,
+      complete: true,
+      totals: {
+        new: queueNew,
+        unanswered,
+        answered,
+        inProgress: unanswered + answered,
+        completed,
+        alerts: 0,
+        overdue: 0,
+        flags: 0,
+      },
+      rows: [],
+      queue: [],
+      queueChats: [],
+    };
+  });
 }
