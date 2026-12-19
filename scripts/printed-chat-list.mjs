@@ -495,7 +495,10 @@ function buildEnrichedPrintedTiming(p, enrich, operatorUuid) {
     : null;
 
   const durations = [];
-  let pendingSinceMs = reactionStartMs;
+  // Первая итерация — время от взятия чата в работу до первого ответа
+  // оператора (ожидание в очереди уже учтено в реакции). Последующие
+  // итерации — от первого неотвеченного сообщения клиента до ответа.
+  let pendingSinceMs = safeTakenMs;
   let firstReplyMs = null;
   let lastReplyMs = null;
   let lastMessageEventMs = null;
@@ -880,7 +883,8 @@ function buildEscalationTimingsForChat({
   const reactionSec = Math.max(0, Math.round((takenMs - reactionStartMs) / 1000));
 
   const durations = [];
-  let pendingSinceMs = reactionStartMs;
+  // Первая итерация — от взятия чата в работу, а не от постановки в очередь.
+  let pendingSinceMs = takenMs;
   let firstReplyMs = null;
   let lastReplyMs = null;
   let lastMessageEventMs = null;
@@ -1020,7 +1024,8 @@ function buildEscalationTimingsForChat({
     return false;
   };
   const l2Durations = [];
-  let l2PendingSince = transferMs;
+  // Первая итерация на 2л — от взятия чата оператором 2л, а не от передачи.
+  let l2PendingSince = line2TakeMs;
   let l2FirstReplyMs = null;
   let l2LastReplyMs = null;
   let l2LastMessageMs = null;

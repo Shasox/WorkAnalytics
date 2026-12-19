@@ -178,9 +178,9 @@ function buildTimelineSessionEvents({
       startReason: reason,
       segments: [],
       closed: false,
-      // Первая итерация сессии отсчитывается от поступления чата в линию
-      // (передачи/возобновления), а не от взятия оператором.
-      pendingSinceMs: atMs,
+      // Первая итерация сессии стартует с взятия чата оператором
+      // (startSeg); ожидание в очереди идёт в реакцию, а не в итерацию.
+      pendingSinceMs: null,
       awaitingSinceMs: null,
     };
     currentSeg = null;
@@ -188,6 +188,9 @@ function buildTimelineSessionEvents({
   const startSeg = (uuid, name, atMs, atRaw, reactionStartMs = null) => {
     const key = uuid ? String(uuid).toLowerCase() : '';
     const meta = key ? operatorMetaLower.get(key) : null;
+    // Первая итерация нового операторского сегмента — от взятия (или
+    // назначения после возврата/передачи) до первого ответа оператора.
+    if (currentSession) currentSession.pendingSinceMs = atMs;
     currentSeg = {
       operatorUuid: uuid || null,
       operatorName: (meta?.name || name || '').trim(),
@@ -202,8 +205,8 @@ function buildTimelineSessionEvents({
       clientResponseDurationsSec: [],
       firstReplyMs: null,
       replies: 0,
-      // Длительности отдельных итераций (сек): от первого неотвеченного
-      // сообщения клиента (или поступления в линию) до первого ответа оператора.
+      // Длительности отдельных итераций (сек): первая — от взятия в работу,
+      // последующие — от первого неотвеченного сообщения клиента до ответа.
       iterationDurationsSec: [],
       autoReplyCount: 0,
       firstAutoReplyMs: null,
