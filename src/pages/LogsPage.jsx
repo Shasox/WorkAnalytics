@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw, ScrollText } from 'lucide-react';
 import { Badge, Card, CardHeader, EmptyState, PageHeader } from '../components/ui';
-import { fmtDateTime, fmtNum } from '../lib/format';
+import { fmtDate, fmtDateTime, fmtNum } from '../lib/format';
+
+const MPSP_COVERAGE_LABEL = {
+  none: 'нет данных',
+  partial: 'меньше полдня',
+  night_gap: 'без ночных данных 20–24, 0–8',
+  full: 'весь день',
+};
 
 function statusTone(status) {
   const code = Number(status) || 0;
@@ -50,7 +57,7 @@ function uploadPeriodLabel(entry) {
   return '—';
 }
 
-export default function LogsPage() {
+export default function LogsPage({ dataset = null }) {
   const [tab, setTab] = useState('requests');
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -156,13 +163,59 @@ export default function LogsPage() {
     return true;
   }), [uploadEntries, uploadKind]);
 
+  // Выгрузка данных МПСП: актуальный KPI-снимок и зафиксированные снимки дней.
+  const mpsp = dataset?.mpsp || null;
+  const mpspDays = useMemo(
+    () => Object.entries(mpsp?.days || {}).sort(([a], [b]) => b.localeCompare(a)),
+    [mpsp],
+  );
+  const mpspKpi = mpsp?.kpi || null;
+  const mpspKpiLoaded = Boolean(mpspKpi?.fetchedAt);
+  const mpspGroupStats = useMemo(() => {
+    if (!mpspKpi || !Array.isArray(mpspKpi.employees)) return [];
+    const groups = Array.isArray(mpspKpi.groups) ? mpspKpi.groups : [];
+    return groups.map((group) => {
+      const emps = mpspKpi.employees.filter((emp) => emp.groupName === group.name);
+      const fgValues = emps.map((emp) => (emp.fg == null ? null : Number(emp.fg)))
+        .filter((value) => value != null && Number.isFinite(value));
+      const csatValues = emps.map((emp) => (emp.csat == null ? null : Number(emp.csat)))
+        .filter((value) => value != null && Number.isFinite(value));
+      return {
+        name: group.name,
+        id: group.id,
+        employees: emps.length,
+        fgCount: fgValues.length,
+        fgMet: fgValues.filter((value) => value >= 90).length,
+        fgPartial: fgValues.filter((value) => value >= 80 && value < 90).length,
+        csatCount: csatValues.length,
+        csatMet: csatValues.filter((value) => value > 4.5).length,
+      };
+    });
+  }, [mpspKpi]);
+  const mpspDetailTotals = useMemo(() => {
+    const employees = Array.isArray(mpspKpi?.employees) ? mpspKpi.employees : [];
+    let audits = 0;
+    let lowRatings = 0;
+    let ratedChats = 0;
+    for (const emp of employees) {
+      if (Array.isArray(emp.fgAudits)) audits += emp.fgAudits.length;
+      if (Array.isArray(emp.csatLowRatings)) {
+        for (const entry of emp.csatLowRatings) {
+          lowRatings += Number(entry.count) || 0;
+          if (Array.isArray(entry.chats)) ratedChats += entry.chats.length;
+        }
+      }
+    }
+    return { audits, lowRatings, ratedChats };
+  }, [mpspKpi]);
+
   const refreshActive = () => (tab === 'uploads' ? loadUploads() : loadLogs());
 
   return (
     <div className="page logs-page">
       <PageHeader
         title="Логи API"
-        subtitle="Запросы по обновлению данных и фоновые задания, а также история загрузок файлов и выгрузок отчётов"
+        subtitle="Запросы по обновлению данных и фоновые задания, а также история загрузок файлов, выгрузок отчётов и выгрузки данных МПСП"
         actions={
           <button
             type="button"
@@ -191,6 +244,14 @@ export default function LogsPage() {
         >
           Лог загрузок
           {uploadCounts.all ? <span className="logs-tab-count">{uploadCounts.all}</span> : null}
+        </button>
+        <button
+          type="button"
+          className={tab === 'mpsp' ? 'is-active' : ''}
+          onClick={() => setTab('mpsp')}
+        >
+          Выгрузка МПСП
+          {mpspDays.length ? <span className="logs-tab-count">{mpspDays.length}</span> : null}
         </button>
       </div>
 
@@ -316,7 +377,7 @@ export default function LogsPage() {
             </>
           )}
         </Card>
-      ) : (
+      ) : tab === 'uploads' ? (
         <Card className="table-card">
           <CardHeader
             title="Лог загрузок"
@@ -409,13 +470,163 @@ export default function LogsPage() {
             </>
           )}
         </Card>
+      ) : (
+        <>
+          <Card className="table-card logs-mpsp-card">
+            <CardHeader
+              title="Выгрузка данных МПСП"
+              subtitle={mpspKpiLoaded
+                ? `KPI-снимок от ${fmtDateTime(mpspKpi.fetchedAt)} · файлы data/kpi/latest.json и data/history/mpsp/<день>.json · снимков МПСП: ${fmtNum(mpspDays.length)}`
+                : 'Данные о выгрузке МПСП появятся после синхронизации KPI и фиксации закрытого дня'}
+            />
+            {!mpspKpiLoaded ? (
+              <EmptyState
+                title="Нет данных о выгрузке МПСП"
+                text="Выполните npm run kpi:sync или дождитесь фоновой синхронизации KPI — сведения о выгрузке появятся здесь."
+              />
+            ) : (
+              <>
+                <div className="logs-mpsp-summary">
+                  <div className="logs-mpsp-stat">
+                    <span>KPI-схема</span>
+                    <b>{mpspKpi.schemeId || 4893}</b>
+                  </div>
+                  <div className="logs-mpsp-stat">
+                    <span>Период KPI</span>
+                    <b>
+                      {mpspKpi.period
+                        ? `${fmtDate(mpspKpi.period.dateStart)} — ${fmtDate(mpspKpi.period.dateEnd)}`
+                        : '—'}
+                    </b>
+                  </div>
+                  <div className="logs-mpsp-stat">
+                    <span>Групп 1л ЭДО</span>
+                    <b>{fmtNum(mpspKpi.groups?.length || 0)}</b>
+                  </div>
+                  <div className="logs-mpsp-stat">
+                    <span>Сотрудников с KPI</span>
+                    <b>{fmtNum(mpspKpi.employees?.length || 0)}</b>
+                  </div>
+                  <div className="logs-mpsp-stat">
+                    <span>FG ≥ 90 / частично / ниже</span>
+                    <b>
+                      {`${fmtNum(mpspKpi.stats?.fg?.met ?? 0)} / ${fmtNum(mpspKpi.stats?.fg?.partial ?? 0)} / ${fmtNum(mpspKpi.stats?.fg?.below ?? 0)} из ${fmtNum(mpspKpi.stats?.fg?.count ?? 0)}`}
+                    </b>
+                  </div>
+                  <div className="logs-mpsp-stat">
+                    <span>CSAT &gt; 4,5</span>
+                    <b>
+                      {`${fmtNum(mpspKpi.stats?.csat?.met ?? 0)} из ${fmtNum(mpspKpi.stats?.csat?.count ?? 0)}`}
+                    </b>
+                  </div>
+                  <div className="logs-mpsp-stat">
+                    <span>Проблемных аудитов FG</span>
+                    <b>{fmtNum(mpspDetailTotals.audits)}</b>
+                  </div>
+                  <div className="logs-mpsp-stat">
+                    <span>Низких оценок CSAT / со ссылкой на чат</span>
+                    <b>{`${fmtNum(mpspDetailTotals.lowRatings)} / ${fmtNum(mpspDetailTotals.ratedChats)}`}</b>
+                  </div>
+                </div>
+                {mpspGroupStats.length ? (
+                  <div className="table-wrap">
+                    <table className="data-table logs-table">
+                      <thead>
+                        <tr>
+                          <th>Группа 1л ЭДО</th>
+                          <th>ID корня KPI</th>
+                          <th className="num">Сотрудников</th>
+                          <th className="num">FG ≥ 90</th>
+                          <th className="num">FG 80–90</th>
+                          <th className="num">FG &lt; 80</th>
+                          <th className="num">CSAT &gt; 4,5</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {mpspGroupStats.map((group) => (
+                          <tr key={group.id || group.name}>
+                            <td>{group.name}</td>
+                            <td className="nowrap"><code className="logs-path">{group.id || '—'}</code></td>
+                            <td className="num">{fmtNum(group.employees)}</td>
+                            <td className="num">{fmtNum(group.fgMet)} из {fmtNum(group.fgCount)}</td>
+                            <td className="num">{fmtNum(group.fgPartial)}</td>
+                            <td className="num">{fmtNum(Math.max(0, group.fgCount - group.fgMet - group.fgPartial))}</td>
+                            <td className="num">{fmtNum(group.csatMet)} из {fmtNum(group.csatCount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </Card>
+
+          <Card className="table-card logs-mpsp-card">
+            <CardHeader
+              title="Зафиксированные снимки МПСП"
+              subtitle={`Снимки закрытых дней · schemaVersion ${mpspDays[0]?.[1]?.schemaVersion ?? '—'} · файл data/history/mpsp/<YYYY-MM-DD>.json`}
+            />
+            {mpspDays.length === 0 ? (
+              <EmptyState
+                title="Снимков МПСП пока нет"
+                text="Снимок создаётся после закрытия дня, когда есть тайминги чатов и KPI-снимок FG/CSAT."
+              />
+            ) : (
+              <div className="table-wrap logs-scroll">
+                <table className="data-table logs-table">
+                  <thead>
+                    <tr>
+                      <th>День</th>
+                      <th>Время фиксации</th>
+                      <th>Период KPI</th>
+                      <th>KPI-схема</th>
+                      <th className="num">Групп</th>
+                      <th className="num">Сотрудников</th>
+                      <th className="num">Итог МПСП</th>
+                      <th>Покрытие дня</th>
+                      <th>Флаг</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {mpspDays.map(([day, snap]) => (
+                      <tr key={day}>
+                        <td className="nowrap"><b>{fmtDate(day)}</b></td>
+                        <td className="num nowrap">{snap.fixedAt ? fmtDateTime(snap.fixedAt) : '—'}</td>
+                        <td className="nowrap">
+                          {snap.kpi?.period
+                            ? `${fmtDate(snap.kpi.period.dateStart)} — ${fmtDate(snap.kpi.period.dateEnd)}`
+                            : '—'}
+                        </td>
+                        <td className="nowrap">
+                          {snap.kpi?.schemeId || 4893}
+                          {snap.kpi?.groups?.length ? ` · ${snap.kpi.groups.length} гр.` : ''}
+                        </td>
+                        <td className="num">{fmtNum(Object.keys(snap.groups || {}).length)}</td>
+                        <td className="num">{fmtNum(snap.employees?.length ?? snap.kpi?.employees?.length ?? 0)}</td>
+                        <td className="num"><b>{String(snap.total ?? '—').replace('.', ',')}%</b></td>
+                        <td>{MPSP_COVERAGE_LABEL[snap.coverage?.status] || snap.coverage?.status || '—'}</td>
+                        <td>
+                          {snap.backfilled
+                            ? <Badge tone="blue" dot>бэкфилл</Badge>
+                            : <Badge tone="green" dot>по закрытию</Badge>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </>
       )}
 
       <div className="page-note">
         <ScrollText size={14} />
         В «Журнал запросов» попадают POST-запросы обновления данных (/api/sync, /api/saby/refresh, /api/chats/refresh),
         любые неуспешные ответы API (4xx/5xx) и итоги фоновых заданий. Во вкладку «Лог загрузок» записываются
-        загрузки исторических данных (XML/XLS/XLSX) и выгрузки отчётов из окна «Сбор срезов».
+        загрузки исторических данных (XML/XLS/XLSX) и выгрузки отчётов из окна «Сбор срезов», а во вкладку
+        «Выгрузка МПСП» — сведения о KPI-снимке и зафиксированных снимках закрытых дней.
       </div>
     </div>
   );

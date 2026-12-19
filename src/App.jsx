@@ -444,7 +444,7 @@ export default function App() {
         ) : null}
         {page === 'telephony' ? <TelephonyPage /> : null}
         {page === 'negatives' ? <TasksPage dataset={dataset} onNavigate={navigate} /> : null}
-        {page === 'logs' ? <LogsPage /> : null}
+        {page === 'logs' ? <LogsPage dataset={dataset} /> : null}
         {page === 'employees' ? <EmployeesPage dataset={dataset} /> : null}
       </main>
 

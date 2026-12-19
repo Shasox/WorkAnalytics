@@ -41,11 +41,11 @@ import {
 
 export const MPSP_HISTORY_DIR = path.join(HISTORY_DIR, 'mpsp');
 export const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
-// Версия схемы снимка: 4 — KPI по пяти группам 1л ЭДО (groupName), частичный
-// зачёт FG (80–90), показатели каждого сотрудника для детализации по всем
-// показателям МПСП. Снимки предыдущих версий игнорируются и пересоздаются при
-// следующей сборке.
-export const MPSP_SCHEMA_VERSION = 4;
+// Версия схемы снимка: 5 — в расчёт входят только сотрудники с данными о
+// времени решения/итерации/реакции, «1л ЭДО» — агрегат пяти групп 1л ЭДО,
+// ссылки на чаты с оценками CSAT. Снимки предыдущих версий игнорируются и
+// пересоздаются при следующей сборке.
+export const MPSP_SCHEMA_VERSION = 5;
 
 /** Пять групп 1-й линии ЭДО, участвующих в расчёте «1л ЭДО». */
 export const MPSP_EDO_1L_GROUPS = [...KPI_EDO_1L_GROUP_NAMES];
@@ -584,16 +584,20 @@ export function computeMpspIndicators({
   const scopeGroup = requestedGroup
     ? (ctx.nameByLower.get(requestedGroup.toLowerCase()) || requestedGroup)
     : null;
+  // «1л ЭДО» — агрегат пяти групп 1-й линии ЭДО (и чаты, и KPI); для выбранной
+  // группы — только её операторы/сотрудники. Остальные группы реестра
+  // (2л ЭДО, EDI и т.д.) остаются в фильтре и считаются каждая по себе.
   const scopedTimings = scopeGroup
     ? allTimings.filter((t) => timingGroupOf(t, ctx) === scopeGroup)
-    : allTimings;
+    : allTimings.filter((t) => isEdo1lGroup(timingGroupOf(t, ctx)));
   const dayTimings = scopedTimings.filter((t) => timingDayOf(t) === day);
   const allKpiEmployees = kpiSnapshot && Array.isArray(kpiSnapshot.employees)
     ? kpiSnapshot.employees
     : null;
   const kpiWithData = allKpiEmployees ? allKpiEmployees.filter(employeeHasKpiData) : null;
-  // «1л ЭДО» — только пять групп 1-й линии ЭДО; для конкретной группы — её
-  // сотрудники с данными KPI (остальные группы KPI-схемы в расчёт не входят).
+  // KPI-сотрудники скоупа: для «1л ЭДО» — только пять групп 1-й линии ЭДО;
+  // для конкретной группы — её сотрудники (KPI-схема 4893 покрывает 1л ЭДО,
+  // для остальных групп сотрудников KPI пока нет).
   const scopedKpiEmployees = kpiWithData
     ? (scopeGroup
       ? (isEdo1lGroup(scopeGroup)
@@ -601,61 +605,13 @@ export function computeMpspIndicators({
         : [])
       : kpiWithData.filter((e) => isEdo1lGroup(kpiEmployeeGroupOf(e, ctx))))
     : [];
-  const kpiStats = allKpiEmployees ? summarizeKpiEmployees(scopedKpiEmployees) : null;
   const arrivedIds = arrivedChatIdsForDay(scopedTimings, day);
   const escalatedAll = escalatedChatIdsForDay(secondLineTimings, day);
   const operatorLookup = buildOperatorEmployeeLookup(scopedKpiEmployees);
   const attribution = buildEscalationAttribution(allTimings, ctx, operatorLookup);
 
-  const indicators = MPSP_INDICATOR_DEFS.map((def) => {
-    if (def.scoring === 'share' && def.field) {
-      const stats = calcTimingShare(dayTimings, def.field, def.target);
-      return buildShareIndicator(def, stats, ({ count, met }) => (
-        `${met} из ${count} ${def.unit || 'замеров'} ${def.targetLabel}`
-      ));
-    }
-
-    if (def.key === 'resumed') {
-      const resumedIds = new Set(
-        dayTimings.filter((t) => t.resumed).map((t) => String(t.id)).filter(Boolean),
-      );
-      return {
-        ...buildTargetRatioIndicator(def, { count: arrivedIds.size, met: resumedIds.size }),
-        resumedChats: resumedIds.size,
-        arrivedChats: arrivedIds.size,
-      };
-    }
-
-    if (def.key === 'escalation') {
-      let met = escalatedAll.size;
-      if (scopeGroup) {
-        met = [...escalatedAll].filter((id) => attribution.get(id)?.group === scopeGroup).length;
-      }
-      return {
-        ...buildTargetRatioIndicator(def, { count: arrivedIds.size, met }),
-        escalatedChats: met,
-        arrivedChats: arrivedIds.size,
-      };
-    }
-
-    const key = def.key; // fg | csat
-    const stats = kpiStats ? kpiStats[key] : null;
-    if (key === 'fg') return buildFgIndicator(def, stats);
-    const pseudo = {
-      count: stats?.count || 0,
-      met: stats?.met || 0,
-      // Долю считаем из нерокруглённых count/met, чтобы не накапливать
-      // погрешность округления в earnedExact.
-      share: stats && stats.count > 0 ? stats.met / stats.count : null,
-    };
-    return buildShareIndicator(def, pseudo, ({ count, met }) => {
-      if (!count) return 'нет сотрудников с оценкой в KPI';
-      return `${met} из ${count} сотрудников с CSAT > 4,5`;
-    });
-  });
-
-  // Показатели каждого сотрудника за день (для блока «Детализация»):
-  // чатовые метрики — по таймингам оператора с тем же ФИО, FG/CSAT — из KPI.
+  // Показатели каждого сотрудника за день (для детализации): чатовые метрики —
+  // по таймингам оператора с тем же ФИО, FG/CSAT — из KPI-снимка.
   const dayTimingsByEmployee = new Map();
   for (const t of dayTimings) {
     const eid = employeeIdForOperator(t.operatorName, operatorLookup);
@@ -663,7 +619,7 @@ export function computeMpspIndicators({
     if (!dayTimingsByEmployee.has(eid)) dayTimingsByEmployee.set(eid, []);
     dayTimingsByEmployee.get(eid).push(t);
   }
-  const employees = scopedKpiEmployees.map((emp) => {
+  const allEmployeeRows = scopedKpiEmployees.map((emp) => {
     const eid = employeeKeyOf(emp);
     const empTimings = dayTimingsByEmployee.get(eid) || [];
     const metrics = {};
@@ -694,6 +650,65 @@ export function computeMpspIndicators({
       },
     };
   });
+  // Сотрудник без данных о времени решения / итерации / реакции в выгрузке
+  // МПСП (например, работающий только в телефонии) в МПСП не учитывается:
+  // его FG/CSAT не входят в знаменатель, а сам он не попадает в детализацию.
+  const employees = allEmployeeRows.filter((row) => {
+    const metrics = row.chat?.metrics || {};
+    return ['solution', 'iteration', 'reaction']
+      .some((key) => (Number(metrics[key]?.count) || 0) > 0);
+  });
+  const activeEmployeeIds = new Set(employees.map((row) => (
+    row.id != null ? String(row.id) : `name:${row.name || ''}`
+  )));
+  const kpiEmployees = scopedKpiEmployees.filter((emp) => activeEmployeeIds.has(employeeKeyOf(emp)));
+  const kpiStats = allKpiEmployees ? summarizeKpiEmployees(kpiEmployees) : null;
+  const escalationMet = scopeGroup
+    ? [...escalatedAll].filter((id) => attribution.get(id)?.group === scopeGroup).length
+    : [...escalatedAll].filter((id) => isEdo1lGroup(attribution.get(id)?.group)).length;
+
+  const indicators = MPSP_INDICATOR_DEFS.map((def) => {
+    if (def.scoring === 'share' && def.field) {
+      const stats = calcTimingShare(dayTimings, def.field, def.target);
+      return buildShareIndicator(def, stats, ({ count, met }) => (
+        `${met} из ${count} ${def.unit || 'замеров'} ${def.targetLabel}`
+      ));
+    }
+
+    if (def.key === 'resumed') {
+      const resumedIds = new Set(
+        dayTimings.filter((t) => t.resumed).map((t) => String(t.id)).filter(Boolean),
+      );
+      return {
+        ...buildTargetRatioIndicator(def, { count: arrivedIds.size, met: resumedIds.size }),
+        resumedChats: resumedIds.size,
+        arrivedChats: arrivedIds.size,
+      };
+    }
+
+    if (def.key === 'escalation') {
+      return {
+        ...buildTargetRatioIndicator(def, { count: arrivedIds.size, met: escalationMet }),
+        escalatedChats: escalationMet,
+        arrivedChats: arrivedIds.size,
+      };
+    }
+
+    const key = def.key; // fg | csat
+    const stats = kpiStats ? kpiStats[key] : null;
+    if (key === 'fg') return buildFgIndicator(def, stats);
+    const pseudo = {
+      count: stats?.count || 0,
+      met: stats?.met || 0,
+      // Долю считаем из нерокруглённых count/met, чтобы не накапливать
+      // погрешность округления в earnedExact.
+      share: stats && stats.count > 0 ? stats.met / stats.count : null,
+    };
+    return buildShareIndicator(def, pseudo, ({ count, met }) => {
+      if (!count) return 'нет сотрудников с оценкой в KPI';
+      return `${met} из ${count} сотрудников с CSAT > 4,5`;
+    });
+  });
 
   const totalExact = indicators.reduce((sum, ind) => sum + ind.earnedExact, 0);
   const total = round1(totalExact);
@@ -703,7 +718,7 @@ export function computeMpspIndicators({
     totalExact: Math.round(totalExact * 1000) / 1000,
     dayTimings: dayTimings.length,
     kpiStats,
-    kpiEmployees: scopedKpiEmployees,
+    kpiEmployees,
     employees,
     arrivedChats: arrivedIds.size,
     group: scopeGroup,
@@ -764,6 +779,15 @@ function kpiMetaFromSnapshot(kpiSnapshot, employees = null, rootGroup = null) {
           rating: Number(r.rating) || null,
           date: r.date || null,
           count: Number(r.count) || 0,
+          ...(Array.isArray(r.chats) && r.chats.length ? {
+            chats: r.chats.map((chat) => ({
+              uuid: chat.uuid || null,
+              url: chat.url || null,
+              type: chat.type || null,
+              comment: chat.comment || null,
+              answer: chat.answer || null,
+            })),
+          } : {}),
         })),
       } : {}),
       ...(e.csatRatingCounts && typeof e.csatRatingCounts === 'object' ? {

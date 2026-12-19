@@ -8267,3 +8267,263 @@ h1, h2, h3, p {
     text-overflow: clip;
   }
 }
+
+/* ---------------- МПСП: фокус диаграммы, детализация под катом, фильтры ---------------- */
+
+.mpsp-chart-wrap,
+.mpsp-chart-wrap * {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mpsp-chart-wrap svg:focus,
+.mpsp-chart-wrap svg:focus-visible,
+.mpsp-chart-wrap svg *:focus,
+.mpsp-chart-wrap .recharts-wrapper:focus,
+.mpsp-chart-wrap .recharts-surface:focus,
+.mpsp-chart-wrap .recharts-sector:focus,
+.mpsp-chart-wrap [tabindex]:focus {
+  outline: none !important;
+}
+
+.mpsp-detail-spoiler {
+  margin-top: 14px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: rgba(8, 13, 26, 0.42);
+}
+
+.mpsp-detail-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 14px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  color: #eef2fd;
+}
+
+.mpsp-detail-summary::-webkit-details-marker {
+  display: none;
+}
+
+.mpsp-detail-summary::before {
+  content: '';
+  width: 0;
+  height: 0;
+  flex-shrink: 0;
+  border-left: 5px solid currentColor;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  opacity: 0.7;
+  transition: transform 0.15s;
+}
+
+.mpsp-detail-spoiler[open] > .mpsp-detail-summary::before {
+  transform: rotate(90deg);
+}
+
+.mpsp-detail-summary-title {
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 680;
+  letter-spacing: -0.005em;
+}
+
+.mpsp-detail-summary-meta {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.mpsp-detail-summary:hover .mpsp-detail-summary-title {
+  color: #fff;
+}
+
+.mpsp-detail-body {
+  display: grid;
+  grid-template-columns: 195px minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.mpsp-detail-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.mpsp-detail-sidebar-title {
+  margin: 0 0 4px 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+}
+
+.mpsp-detail-filter {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.mpsp-detail-filter:hover {
+  color: #e6ebfa;
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.mpsp-detail-filter.is-active {
+  color: #eef2fd;
+  background: rgba(124, 140, 255, 0.18);
+  border-color: rgba(124, 140, 255, 0.3);
+}
+
+.mpsp-detail-filter span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mpsp-detail-filter b {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.mpsp-detail-main {
+  min-width: 0;
+}
+
+.mpsp-detail-head {
+  align-items: center;
+}
+
+.mpsp-detail-reset {
+  appearance: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(124, 140, 255, 0.28);
+  background: rgba(124, 140, 255, 0.08);
+  color: #c7d2fe;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mpsp-detail-reset:hover {
+  background: rgba(124, 140, 255, 0.18);
+  color: #fff;
+}
+
+.mpsp-detail-chip.is-selected {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.mpsp-drill-formula {
+  margin: 8px 0 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(148, 163, 184, 0.05);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.mpsp-drill-formula b {
+  color: #e6ebfa;
+  font-weight: 680;
+}
+
+@media (max-width: 860px) {
+  .mpsp-detail-body {
+    grid-template-columns: 1fr;
+  }
+
+  .mpsp-detail-sidebar {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .mpsp-detail-sidebar-title {
+    flex: 1 1 100%;
+  }
+
+  .mpsp-detail-filter {
+    width: auto;
+    flex: 0 1 auto;
+  }
+}
+
+/* ---------------- Логи: выгрузка данных МПСП ---------------- */
+
+.logs-mpsp-card + .logs-mpsp-card {
+  margin-top: 14px;
+}
+
+.logs-mpsp-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.logs-mpsp-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  background: rgba(148, 163, 184, 0.04);
+}
+
+.logs-mpsp-stat span {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.logs-mpsp-stat b {
+  font-size: 12.5px;
+  font-weight: 680;
+  color: #eef2fd;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1100px) {
+  .logs-mpsp-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .logs-mpsp-summary {
+    grid-template-columns: 1fr;
+  }
+}

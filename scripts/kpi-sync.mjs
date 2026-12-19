@@ -22,7 +22,9 @@
  *   - проблемные аудиты FG (балл < 90): дата, номер, балл, ссылка на аудит
  *     (https://online.saby.ru/doc/<uuid>) и ссылка на чат из «Дополнительных
  *     полей» карточки аудита;
- *   - низкие оценки CSAT (1–4) по дням и количество негативов.
+ *   - низкие оценки CSAT (1–4) по дням, количество негативов и ссылки на
+ *     конкретные чаты с этими оценками (Consultation.ByChannelsList — тот же
+ *     список чатов, который открывает отчёт «Оценки консультаций» Saby).
  *
  * Результат сохраняется в data/kpi/latest.json и в дневную историю
  * data/history/kpi/<YYYY-MM-DD>.json (дата по МСК). Cookies не логируются.
@@ -41,6 +43,8 @@ import { mskStamp } from './shifts.mjs';
 
 export const KPI_PAGE_URL = 'https://online.saby.ru/page/kpi-employees?scheme=4893';
 export const KPI_SCHEME_ID = 4893;
+// Версия схемы снимка KPI: 3 — ссылки на чаты с оценками 1–4 (csatLowRatings[].chats).
+export const KPI_SCHEMA_VERSION = 3;
 export const KPI_FG_PROP = '7658';
 export const KPI_CSAT_PROP = '8751';
 export const KPI_FG_CHATS_FACT_PROP = '11738';
@@ -63,6 +67,11 @@ export const KPI_ROOT_PARAM = 'KPIRootHistoryId_4893';
 const SABY_SERVICE_VERSION = '26.6213-98.2';
 const SABY_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36';
 export const KPI_AUDIT_DOC_URL_PREFIX = 'https://online.saby.ru/doc/';
+export const KPI_CHAT_URL_PREFIX = 'https://online.saby.ru/consultations/';
+// Каналы 1-й линии ЭДО, по которым отчёт «Оценки консультаций» ищет чаты
+// сотрудника (executor_parent_list в Consultation.ByChannelsList).
+export const KPI_CHAT_LIST_CHANNELS = ['channel,334073'];
+const SABY_CONTACT_CENTER_SERVICE = `https://online.saby.ru/contact-center/service/?x_version=${SABY_SERVICE_VERSION}`;
 
 /**
  * Пять групп 1-й линии ЭДО в KPI-схеме 4893 (id корня KPI → имя группы
@@ -704,6 +713,122 @@ export function extractKpiDetailDocs(result) {
   }).filter(Boolean);
 }
 
+/*
+ * Saby JSON-RPC возвращает вложенные записи в разреженном виде: схема (`s`)
+ * приходит только при первом появлении формата (`f`), дальше — только `d`.
+ * Собираем все схемы по `f` и разворачиваем записи в обычные объекты.
+ */
+function collectSabyFormats(node, formats) {
+  if (Array.isArray(node)) {
+    for (const value of node) collectSabyFormats(value, formats);
+    return;
+  }
+  if (!node || typeof node !== 'object') return;
+  if (node.f != null && Array.isArray(node.s)) formats.set(String(node.f), node.s);
+  for (const value of Object.values(node)) collectSabyFormats(value, formats);
+}
+
+function decodeSabyNode(node, formats) {
+  if (Array.isArray(node)) return node.map((value) => decodeSabyNode(value, formats));
+  if (!node || typeof node !== 'object') return node;
+  const schema = Array.isArray(node.s)
+    ? node.s
+    : (node.f != null ? formats.get(String(node.f)) : null);
+  if (schema && Array.isArray(node.d)) {
+    const obj = {};
+    schema.forEach((col, index) => { obj[col?.n] = decodeSabyNode(node.d[index], formats); });
+    return obj;
+  }
+  const obj = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (key === '_type' || key === 'f' || key === 's' || key === 'd') continue;
+    obj[key] = decodeSabyNode(value, formats);
+  }
+  return obj;
+}
+
+export function decodeSabyRecordset(result) {
+  const formats = new Map();
+  collectSabyFormats(result, formats);
+  const columns = Array.isArray(result?.s) ? result.s.map((col) => col?.n) : [];
+  const rows = (Array.isArray(result?.d) ? result.d : [])
+    .filter(Array.isArray)
+    .map((row) => {
+      const obj = {};
+      columns.forEach((name, index) => { obj[name] = decodeSabyNode(row[index], formats); });
+      return obj;
+    });
+  return { rows, formats };
+}
+
+/**
+ * Чаты сотрудника за день с оценками клиентов (Consultation.ByChannelsList).
+ * Это тот же список, который открывает действие «openChatsList» отчёта Saby
+ * «Оценки консультаций»; в ответе у каждого чата есть chat_uuid и rate_info
+ * ({ status, rate: { value, type, comment, answer } }). Возвращает только
+ * оценённые чаты; ссылка на чат — https://online.saby.ru/consultations/<uuid>.
+ */
+export async function fetchRatedChatsForDay(cookieHeader, employeeId, date, {
+  channels = KPI_CHAT_LIST_CHANNELS, limit = 500,
+} = {}) {
+  const params = {
+    'Фильтр': {
+      d: [true, Number(employeeId), channels, [date, date]],
+      s: [
+        { t: 'Логическое', n: 'by_first_client_msg' },
+        { t: 'Число целое', n: 'executor_id' },
+        { t: { n: 'Массив', t: 'Строка' }, n: 'executor_parent_list' },
+        { t: { n: 'Массив', t: 'Дата' }, n: 'period' },
+      ],
+      _type: 'record',
+      f: 0,
+    },
+    'Сортировка': null,
+    'Навигация': {
+      d: ['forward', true, limit, null],
+      s: [
+        { t: 'Строка', n: 'Direction' },
+        { t: 'Логическое', n: 'HasMore' },
+        { t: 'Число целое', n: 'Limit' },
+        { t: 'Строка', n: 'Position' },
+      ],
+      _type: 'record',
+      f: 0,
+    },
+    'ДопПоля': [],
+  };
+  const result = await sabyJsonRpc(cookieHeader, {
+    url: SABY_CONTACT_CENTER_SERVICE,
+    method: 'Consultation.ByChannelsList',
+    params,
+    timeout: 45000,
+  });
+  const { rows } = decodeSabyRecordset(result);
+  const chats = [];
+  for (const row of rows) {
+    const rateInfo = row?.rate_info || null;
+    const rate = rateInfo?.rate || null;
+    const value = numericValue(rate?.value);
+    if (value == null) continue;
+    const status = String(rateInfo?.status || '').trim().toLowerCase();
+    if (status && status !== 'rated') continue;
+    const uuid = String(rateInfo?.chat_uuid || row?.chat_uuid || '').trim();
+    if (!uuid) continue;
+    const created = row?.cons?.CreateDateTime || row?.cons?.ChatCreation || null;
+    chats.push({
+      uuid,
+      rating: value,
+      date,
+      chatDate: created ? String(created).slice(0, 10) : null,
+      type: rate?.type || null,
+      comment: typeof rate?.comment === 'string' && rate.comment.trim() ? rate.comment.trim() : null,
+      answer: typeof rate?.answer === 'string' && rate.answer.trim() ? rate.answer.trim() : null,
+      url: `${KPI_CHAT_URL_PREFIX}${uuid}`,
+    });
+  }
+  return chats;
+}
+
 /** Зависимые показатели KPI (DependsOnList) → массив записей. */
 export function extractKpiDepends(result) {
   const names = Array.isArray(result?.s) ? result.s.map((c) => c?.n) : [];
@@ -919,10 +1044,58 @@ async function fetchEmployeeCsatProblems(cookieHeader, employee, { departmentId,
     }
   }
 
-  // Документы по оценкам — это ежедневные итоги загрузки KPI (без ссылки на чат),
-  // поэтому в списке показываем дату, оценку и количество чатов с такой оценкой.
+  // Документы по оценкам — ежедневные итоги загрузки KPI; ссылки на конкретные
+  // чаты с оценками 1–4 берём из Consultation.ByChannelsList за те даты, где
+  // KPI-схема показывает низкие оценки (тот же список, что открывает отчёт
+  // «Оценки консультаций» Saby).
+  const chatsByDate = new Map();
+  const lowDates = [...new Set(lowRatings.map((entry) => entry.date).filter(Boolean))];
+  await mapLimit(lowDates, 3, async (date) => {
+    try {
+      const rated = await fetchRatedChatsForDay(cookieHeader, employee.id, date);
+      chatsByDate.set(date, rated.filter((chat) => chat.rating >= 1 && chat.rating <= 4));
+    } catch {
+      chatsByDate.set(date, []);
+    }
+    return null;
+  });
+
+  const entryByKey = new Map();
+  for (const entry of lowRatings) {
+    const key = `${entry.date}|${entry.rating}`;
+    entryByKey.set(key, { ...entry, chats: [] });
+  }
+  for (const [date, chats] of chatsByDate.entries()) {
+    const grouped = new Map();
+    for (const chat of chats) {
+      if (!grouped.has(chat.rating)) grouped.set(chat.rating, []);
+      grouped.get(chat.rating).push(chat);
+    }
+    for (const [rating, list] of grouped.entries()) {
+      const key = `${date}|${rating}`;
+      let entry = entryByKey.get(key);
+      if (!entry) {
+        entry = { rating, date, count: list.length, chats: [] };
+        entryByKey.set(key, entry);
+      }
+      const seen = new Set(entry.chats.map((chat) => chat.uuid));
+      for (const chat of list) {
+        if (seen.has(chat.uuid)) continue;
+        seen.add(chat.uuid);
+        entry.chats.push({
+          uuid: chat.uuid,
+          url: chat.url,
+          type: chat.type || null,
+          comment: chat.comment || null,
+          answer: chat.answer || null,
+        });
+      }
+      if (entry.count < entry.chats.length) entry.count = entry.chats.length;
+    }
+  }
+
   return {
-    csatLowRatings: lowRatings.sort((a, b) => (
+    csatLowRatings: [...entryByKey.values()].sort((a, b) => (
       String(b.date || '').localeCompare(String(a.date || ''))
       || a.rating - b.rating
     )),
@@ -1037,9 +1210,9 @@ function buildSnapshot({ groupsData, originalRootRaw, origRootId, sourceUrl, sta
   ));
 
   return {
-    // 2 — сотрудники всех пяти групп 1л ЭДО с groupName, частичный зачёт FG
-    // и детали проблемных показателей (аудиты FG, низкие оценки CSAT).
-    schemaVersion: 2,
+    // 3 — сотрудники всех пяти групп 1л ЭДО с groupName, частичный зачёт FG,
+    // аудиты FG и низкие оценки CSAT со ссылками на конкретные чаты.
+    schemaVersion: KPI_SCHEMA_VERSION,
     source: 'saby-kpi',
     sourceUrl,
     schemeId: KPI_SCHEME_ID,
@@ -1194,6 +1367,8 @@ export function isKpiStale(maxAgeMs = DEFAULT_MAX_AGE_MS, now = Date.now()) {
   if (!data) return true;
   const t = Date.parse(data.fetchedAt || '');
   if (!Number.isFinite(t)) return true;
+  // Снимок старой версии схемы (без ссылок на чаты CSAT и т.п.) обновляем сразу.
+  if (Number(data.schemaVersion) < KPI_SCHEMA_VERSION) return true;
   if (now - t > maxAgeMs) return true;
   // После смены календарного дня (МСК) обновляем KPI сразу, не дожидаясь
   // часового интервала — чтобы закрытый день фиксировался со свежими FG/CSAT.

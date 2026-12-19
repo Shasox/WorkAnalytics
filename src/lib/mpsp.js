@@ -410,6 +410,7 @@ export function buildMpspDetailRows(dayScopes = []) {
         };
       });
 
+      const problemCount = indicators.filter((ind) => ind.problem).length;
       return {
         id: entry.id,
         name: entry.name,
@@ -423,13 +424,17 @@ export function buildMpspDetailRows(dayScopes = []) {
         csatProblem,
         loss,
         earned,
+        problemCount,
         hasScores: entry.fgValues.length > 0 || entry.csatValues.length > 0,
         daysWithScores: entry.daysWithScores,
         indicators,
       };
     })
+    // Сначала сотрудники, у которых проблемных показателей МПСП больше;
+    // внутри группы — по величине снижения итога и вкладу.
     .sort((a, b) => (
-      b.loss - a.loss
+      b.problemCount - a.problemCount
+      || b.loss - a.loss
       || b.earned - a.earned
       || String(a.name).localeCompare(String(b.name), 'ru')
     ));
