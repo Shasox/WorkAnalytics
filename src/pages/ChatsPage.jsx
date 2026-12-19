@@ -285,7 +285,7 @@ function DayDiffFooter({ value, prevKey, comparison }) {
         className="day-diff is-empty"
         title={isClosedPeriod
           ? 'Нет данных за предыдущий период'
-          : 'Нет живых срезов за прошлый день в интервале ±5 минут от этого времени'}
+          : 'Нет данных за прошлый день (ни срезов, ни событий чатов)'}
       >
         нет данных за {comparison.prevDateLabel}
       </span>
@@ -298,7 +298,14 @@ function DayDiffFooter({ value, prevKey, comparison }) {
   const periodLabel = isClosedPeriod
     ? (Number(comparison.days) > 1 ? 'Прошлый период' : 'Прошлый день')
     : 'Прошлый день';
-  const title = `${periodLabel}, ${comparison.prevDateLabel}${!isClosedPeriod && prevTime ? ` в ${prevTime}` : ''}${!isClosedPeriod && comparison.snapshotTs ? ` (срез ${comparison.snapshotTs})` : ''}: ${fmtNum(prevValue)} · сейчас ${fmtNum(value)}`;
+  const sourceNote = !isClosedPeriod && comparison.snapshotTs
+    ? comparison.basis === 'events'
+      ? ` (оценка по событиям чатов: ${comparison.snapshotTs})`
+      : comparison.basis === 'nearest'
+        ? ` (ближайший доступный срез: ${comparison.snapshotTs})`
+        : ` (срез ${comparison.snapshotTs})`
+    : '';
+  const title = `${periodLabel}, ${comparison.prevDateLabel}${!isClosedPeriod && prevTime ? ` в ${prevTime}` : ''}${sourceNote}: ${fmtNum(prevValue)} · сейчас ${fmtNum(value)}`;
   return (
     <span className={`day-diff is-${formatted.trend}`} title={title}>
       <DiffIcon size={12} />
@@ -1019,7 +1026,11 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   // Для закрытого дня/периода берём итоги предыдущего дня (или периода той же
   // длины): «Завершено» — по последним срезам/максимуму за день, «Возобновлённые»
   // — по таймингам. Для текущего (незакрытого) дня — ближайший по времени живой
-  // срез прошлого дня в то же время (±5 минут), без усреднения по окну.
+  // срез прошлого дня в то же время (±5 минут), без усреднения по окну. Если в
+  // прошлом дне в это время нет живого среза (день начали собирать позже, был
+  // перерыв или покрытие неполное), не показываем «нет данных»: оцениваем состояние
+  // по событиям чатов (buildEventTimelineSnapshots на 5-минутной сетке) или, если
+  // таймингов нет, берём ближайший доступный срез прошлого дня.
   const prevDayComparison = useMemo(() => {
     if (isClosedDay) {
       const { start: prevStart, end: prevEnd, label: prevDateLabel, days } = prevRangeInfo;
@@ -1080,40 +1091,104 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       if (diffSec > maxDiffSec) continue;
       if (!best || diffSec < best.diffSec) best = { snap, moment, diffSec };
     }
-    if (!best) {
+    const prevDayTimings = chatTimings.filter((t) => {
+      const rawTs = t.sessionStartRaw || t.takenAt || t.closedAt || t.lastMessageAt || t.createdAt || '';
+      const day = t.day || String(rawTs).slice(0, 10);
+      return day === prevDay && timingScopeMatches(t);
+    });
+    const resumedCountUpTo = (fullLabel) => {
+      const cutoffMs = parseTimingMs(`${prevDay}T${fullLabel || '23:59:59'}+03:00`);
+      const ids = new Set();
+      for (const t of prevDayTimings) {
+        if (!t.resumed) continue;
+        const rawTs = t.sessionStartRaw || t.takenAt || t.closedAt || t.lastMessageAt || '';
+        const ms = parseTimingMs(rawTs) ?? parseTimingMs(`${prevDay} 00:00:00`) ?? 0;
+        if (cutoffMs != null && ms > cutoffMs) continue;
+        ids.add(String(t.id || rawTs));
+      }
+      return ids.size;
+    };
+    const buildTotals = (snapTotals, resumed) => {
+      const totals = {};
+      for (const key of metricKeys) totals[key] = Number(snapTotals?.[key]) || 0;
+      totals.resumed = Number(resumed) || 0;
+      return totals;
+    };
+
+    if (best) {
+      const scopedPrev = applyScopeToSnapshot(best.snap);
+      const snapTotals = scopedPrev?.totals || best.snap.totals || {};
       return {
-        available: false,
+        available: true,
+        basis: 'live',
         prevDay,
         prevDateLabel,
         timeLabel: curMoment.timeLabel,
+        snapshotTimeLabel: best.moment.timeLabel,
+        snapshotTs: best.snap.ts || '',
+        samples: 1,
+        totals: buildTotals(snapTotals, resumedCountUpTo(best.moment.fullLabel)),
       };
     }
-    const scopedPrev = applyScopeToSnapshot(best.snap);
-    const snapTotals = scopedPrev?.totals || best.snap.totals || {};
-    const totals = {};
-    for (const key of metricKeys) totals[key] = Number(snapTotals[key]) || 0;
-    const cutoffMs = parseTimingMs(`${prevDay}T${best.moment.fullLabel}+03:00`);
-    const resumedIds = new Set();
-    for (const t of chatTimings) {
-      if (!t.resumed) continue;
-      const rawTs = t.sessionStartRaw || t.takenAt || t.closedAt || t.lastMessageAt || '';
-      const day = t.day || String(rawTs).slice(0, 10);
-      if (day !== prevDay) continue;
-      if (!timingScopeMatches(t)) continue;
-      const ms = parseTimingMs(rawTs) ?? parseTimingMs(`${day} 00:00:00`) ?? 0;
-      if (cutoffMs != null && ms > cutoffMs) continue;
-      resumedIds.add(String(t.id || rawTs));
+
+    // Fallback 1: состояние прошлого дня в это же время по событиям чатов
+    // (тайминги созданий/взятий/ответов/закрытий), шаг 5 минут.
+    if (prevDayTimings.length) {
+      const synthetic = buildEventTimelineSnapshots({ day: prevDay, timings: prevDayTimings, stepMinutes: 5 });
+      let nearest = null;
+      for (const snap of synthetic) {
+        const moment = parseSnapshotMoment(snap);
+        if (!moment) continue;
+        const diffSec = Math.abs(moment.seconds - curMoment.seconds);
+        if (!nearest || diffSec < nearest.diffSec) nearest = { snap, moment, diffSec };
+      }
+      if (nearest) {
+        return {
+          available: true,
+          basis: 'events',
+          prevDay,
+          prevDateLabel,
+          timeLabel: curMoment.timeLabel,
+          snapshotTimeLabel: nearest.moment.timeLabel,
+          snapshotTs: nearest.snap.ts || '',
+          samples: 1,
+          totals: buildTotals(nearest.snap.totals, resumedCountUpTo(nearest.moment.fullLabel)),
+        };
+      }
     }
-    totals.resumed = resumedIds.size;
+
+    // Fallback 2: ближайший доступный срез прошлого дня (любой источник).
+    let nearSnap = null;
+    for (const snap of snapshots || []) {
+      const moment = parseSnapshotMoment(snap);
+      if (!moment || moment.day !== prevDay) continue;
+      const diffSec = Math.abs(moment.seconds - curMoment.seconds);
+      if (!nearSnap || diffSec < nearSnap.diffSec) nearSnap = { snap, moment, diffSec };
+    }
+    if (nearSnap) {
+      const scopedPrev = applyScopeToSnapshot(nearSnap.snap);
+      const snapTotals = scopedPrev?.totals || nearSnap.snap.totals || {};
+      const resumed = prevDayTimings.length
+        ? resumedCountUpTo(nearSnap.moment.fullLabel)
+        : (Number(snapTotals.resumed) || 0);
+      return {
+        available: true,
+        basis: 'nearest',
+        prevDay,
+        prevDateLabel,
+        timeLabel: curMoment.timeLabel,
+        snapshotTimeLabel: nearSnap.moment.timeLabel,
+        snapshotTs: nearSnap.snap.ts || '',
+        samples: 1,
+        totals: buildTotals(snapTotals, resumed),
+      };
+    }
+
     return {
-      available: true,
+      available: false,
       prevDay,
       prevDateLabel,
       timeLabel: curMoment.timeLabel,
-      snapshotTimeLabel: best.moment.timeLabel,
-      snapshotTs: best.snap.ts || '',
-      samples: 1,
-      totals,
     };
   }, [isClosedDay, snapshots, latestSnap, group, selectedEmployees, nameToGroup, chatTimings, prevRangeInfo]);
 
