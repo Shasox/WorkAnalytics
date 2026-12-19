@@ -2,14 +2,16 @@
  * МПСП — мульти-показательная система поддержки.
  *
  * Итог за закрытый день — сумма баллов по семи показателям (веса в сумме 100%):
- *   1. Время решения ............. 30%  цель ≤ 20 мин; доля сессий в цели × 30
+ *   1. Время решения ............. 20%  цель ≤ 20 мин; доля сессий в цели × 20
  *   2. Время итерации ............ 15%  цель ≤ 5 мин;  доля сессий в цели × 15
  *   3. Время реакции ............. 15%  цель ≤ 1 мин;  доля сессий в цели × 15
  *   4. Возобновлённые чаты ....... 10%  цель ≤ 5% от поступивших уникальных чатов
  *                                        за день; при превышении — 10 × (5% / факт)
  *   5. Количество итераций ....... 15%  цель ≤ 3 итерации; доля сессий в цели × 15
- *   6. Оценка качества FG ........ 10%  доля сотрудников с FG > 90 × 10
- *   7. Оценка клиента CSAT .......  5%  доля сотрудников с CSAT > 4,5 × 5
+ *   6. Эскалация на 2л ........... 10%  цель ≤ 5% от поступивших уникальных чатов
+ *                                        за день; при превышении — 10 × (5% / факт)
+ *   7. Оценка качества FG ........ 10%  доля сотрудников с FG > 90 × 10
+ *   8. Оценка клиента CSAT .......  5%  доля сотрудников с CSAT > 4,5 × 5
  *
  * Чатовые показатели считаются по chatTimings линии за закрытый день (та же
  * логика, что в KPI-карточках раздела «Чаты»: значения reactionSec/iterationSec/
@@ -33,15 +35,16 @@ import {
 
 export const MPSP_HISTORY_DIR = path.join(HISTORY_DIR, 'mpsp');
 export const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
-// Версия схемы снимка: 2 — обновлённые веса и расчёт по группам. Снимки
-// предыдущих версий игнорируются и пересоздаются при следующей сборке.
-export const MPSP_SCHEMA_VERSION = 2;
+// Версия схемы снимка: 3 — веса с эскалацией на 2л, расчёт по группам и
+// покрытие дня для календаря. Снимки предыдущих версий игнорируются и
+// пересоздаются при следующей сборке.
+export const MPSP_SCHEMA_VERSION = 3;
 
 export const MPSP_INDICATOR_DEFS = [
   {
     key: 'solution',
     title: 'Время решения',
-    weight: 30,
+    weight: 20,
     targetLabel: '≤ 20 мин',
     scoring: 'share',
     field: 'solutionSec',
@@ -85,6 +88,14 @@ export const MPSP_INDICATOR_DEFS = [
     field: 'iterationsCount',
     target: 3,
     unit: 'сессий',
+  },
+  {
+    key: 'escalation',
+    title: 'Эскалация на 2л',
+    weight: 10,
+    targetLabel: '≤ 5%',
+    scoring: 'target_ratio',
+    targetPct: 5,
   },
   {
     key: 'fg',
@@ -274,6 +285,115 @@ export function arrivedChatIdsForDay(timings, day) {
   return ids;
 }
 
+function firstParsedMomentMs(timing, keys) {
+  for (const key of keys) {
+    const ms = parseMs(timing?.[key]);
+    if (ms != null) return ms;
+  }
+  return null;
+}
+
+const SESSION_START_KEYS = ['sessionStartAt', 'sessionStartRaw', 'lineArrivalAt', 'createdAt'];
+
+/**
+ * Уникальные чаты, эскалированные на 2-ю линию в указанный день:
+ * для каждого чата из таймингов 2-й линии (2л ЭДО и БП / 2л ЭДО Ир) берём
+ * самую раннюю сессию; если она начата как transfer/reopen и приходится на
+ * этот день по МСК — чат считается эскалированным в этот день.
+ */
+export function escalatedChatIdsForDay(secondLineTimings, day) {
+  const byId = new Map();
+  for (const t of secondLineTimings || []) {
+    const id = String(t?.id || '');
+    if (!id) continue;
+    if (!byId.has(id)) byId.set(id, []);
+    byId.get(id).push(t);
+  }
+  const ids = new Set();
+  for (const [id, list] of byId) {
+    let earliestMs = null;
+    let reason = null;
+    for (const t of list) {
+      const ms = firstParsedMomentMs(t, SESSION_START_KEYS);
+      if (ms == null) continue;
+      if (earliestMs == null || ms < earliestMs) {
+        earliestMs = ms;
+        reason = t.sessionStartReason || null;
+      }
+    }
+    if (earliestMs != null) {
+      if ((reason === 'transfer' || reason === 'reopen') && mskDayOfMs(earliestMs) === day) ids.add(id);
+    } else if (list.some((t) => (
+      timingDayOf(t) === day && (t.sessionStartReason === 'transfer' || t.sessionStartReason === 'reopen')
+    ))) {
+      ids.add(id);
+    }
+  }
+  return ids;
+}
+
+/** Последняя группа 1-й линии по чату — откуда чат ушёл на 2-ю линию. */
+function buildEscalationAttribution(primaryTimings, ctx) {
+  const best = new Map();
+  for (const t of primaryTimings || []) {
+    const id = String(t?.id || '');
+    if (!id) continue;
+    const group = timingGroupOf(t, ctx);
+    if (!group) continue;
+    const ms = firstParsedMomentMs(t, [
+      'sessionStartAt', 'sessionStartRaw', 'takenAt', 'closedAt', 'createdAt', 'lineArrivalAt',
+    ]) ?? parseMs(timingDayOf(t)) ?? 0;
+    const prev = best.get(id);
+    if (!prev || ms >= prev.ms) best.set(id, { ms, group });
+  }
+  return best;
+}
+
+/**
+ * Покрытие закрытого дня данными для календаря МПСП:
+ *   none      — данных нет (день не фиксировался);
+ *   partial   — данные есть менее чем за половину дня (< 12 часов);
+ *   night_gap — данные есть, но отсутствует ночной промежуток 20–24, 0–8;
+ *   full      — данные есть за весь день (включая ночные часы).
+ */
+export function computeDayCoverage(timings, day) {
+  const hours = new Set();
+  const stampKeys = [
+    'createdAt', 'takenAt', 'answeredAt', 'closedAt', 'lastMessageAt', 'solutionAt',
+    'reactionStartAt', 'lineArrivalAt', 'sessionStartAt', 'sessionStartRaw',
+    'sessionEndAt', 'sessionEndRaw', 'segmentEndAt', 'segmentEndRaw',
+  ];
+  for (const t of timings || []) {
+    for (const key of stampKeys) {
+      const ms = parseMs(t?.[key]);
+      if (ms == null) continue;
+      if (mskDayOfMs(ms) === day) hours.add(new Date(ms + MSK_OFFSET_MS).getUTCHours());
+    }
+  }
+  const hoursCount = hours.size;
+  if (!hoursCount) {
+    const hasDayTimings = (timings || []).some((t) => timingDayOf(t) === day);
+    return {
+      status: hasDayTimings ? 'partial' : 'none',
+      hours: 0,
+      nightHours: 0,
+      dayHours: 0,
+      estimated: hasDayTimings,
+    };
+  }
+  const nightList = [0, 1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23];
+  const nightHours = nightList.filter((h) => hours.has(h)).length;
+  let status = 'full';
+  if (hoursCount < 12) status = 'partial';
+  else if (nightHours < 12) status = 'night_gap';
+  return {
+    status,
+    hours: hoursCount,
+    nightHours,
+    dayHours: hoursCount - nightHours,
+  };
+}
+
 function buildShareIndicator(def, stats, labelBuilder) {
   const { count, met, share } = stats;
   const hasData = share != null;
@@ -299,14 +419,48 @@ function buildShareIndicator(def, stats, labelBuilder) {
   };
 }
 
+function buildTargetRatioIndicator(def, { count, met }) {
+  const hasData = count > 0;
+  const actual = hasData ? met / count : null;
+  const targetRatio = def.targetPct / 100;
+  // Цель «не более 5%»: при факте ≤ 5% вес получен полностью; при
+  // превышении — пропорциональное снижение target / факт.
+  const achievement = !hasData
+    ? 0
+    : actual <= targetRatio
+      ? 1
+      : Math.min(1, targetRatio / actual);
+  const earnedExact = def.weight * achievement;
+  return {
+    key: def.key,
+    title: def.title,
+    weight: def.weight,
+    targetLabel: def.targetLabel,
+    scoring: def.scoring,
+    factLabel: hasData ? `${round1(actual * 100).toFixed(1).replace('.', ',')}%` : '—',
+    detailLabel: hasData
+      ? `${met} из ${count} поступивших уникальных чатов`
+      : 'нет данных о поступивших чатах',
+    actualPct: hasData ? round2(actual * 100) : null,
+    achievement,
+    achievementPct: round2(achievement * 100),
+    earnedExact: Math.round(earnedExact * 1000) / 1000,
+    earned: round1(earnedExact),
+    count,
+    met,
+    targetPct: def.targetPct,
+  };
+}
+
 /**
  * Собирает массив показателей МПСП и итоговый процент по дню.
  * group = null — вся 1-я линия («1л ЭДО»); иначе — выбранная группа реестра:
  * чатовые показатели считаются по таймингам операторов группы, FG/CSAT — по
- * сотрудникам группы в KPI-снимке.
+ * сотрудникам группы в KPI-снимке. secondLineTimings — тайминги 2-й ступени
+ * (для показателя «Эскалация на 2л»).
  */
 export function computeMpspIndicators({
-  day, timings, kpiSnapshot = null, employeeGroups = [], group = null,
+  day, timings, secondLineTimings = [], kpiSnapshot = null, employeeGroups = [], group = null,
 }) {
   const allTimings = Array.isArray(timings) ? timings : [];
   const ctx = buildGroupContext(employeeGroups, kpiSnapshot);
@@ -327,6 +481,7 @@ export function computeMpspIndicators({
       : allKpiEmployees)
     : [];
   const kpiStats = allKpiEmployees ? summarizeKpiEmployees(scopedKpiEmployees) : null;
+  const arrivedIds = arrivedChatIdsForDay(scopedTimings, day);
 
   const indicators = MPSP_INDICATOR_DEFS.map((def) => {
     if (def.scoring === 'share' && def.field) {
@@ -340,41 +495,24 @@ export function computeMpspIndicators({
       const resumedIds = new Set(
         dayTimings.filter((t) => t.resumed).map((t) => String(t.id)).filter(Boolean),
       );
-      const arrivedIds = arrivedChatIdsForDay(scopedTimings, day);
-      const count = arrivedIds.size;
-      const met = resumedIds.size;
-      const hasData = count > 0;
-      const actual = hasData ? met / count : null;
-      const targetRatio = def.targetPct / 100;
-      // Цель «не более 5%»: при факте ≤ 5% вес получен полностью; при
-      // превышении — пропорциональное снижение target / факт.
-      const achievement = !hasData
-        ? 0
-        : actual <= targetRatio
-          ? 1
-          : Math.min(1, targetRatio / actual);
-      const earnedExact = def.weight * achievement;
-      const pctText = hasData ? `${round1(actual * 100).toFixed(1).replace('.', ',')}%` : '—';
       return {
-        key: def.key,
-        title: def.title,
-        weight: def.weight,
-        targetLabel: def.targetLabel,
-        scoring: def.scoring,
-        factLabel: pctText,
-        detailLabel: hasData
-          ? `${met} из ${count} поступивших уникальных чатов`
-          : 'нет данных о поступивших чатах',
-        actualPct: hasData ? round2(actual * 100) : null,
-        achievement,
-        achievementPct: round2(achievement * 100),
-        earnedExact: Math.round(earnedExact * 1000) / 1000,
-        earned: round1(earnedExact),
-        count,
-        met,
-        targetPct: def.targetPct,
-        resumedChats: met,
-        arrivedChats: count,
+        ...buildTargetRatioIndicator(def, { count: arrivedIds.size, met: resumedIds.size }),
+        resumedChats: resumedIds.size,
+        arrivedChats: arrivedIds.size,
+      };
+    }
+
+    if (def.key === 'escalation') {
+      const escalatedAll = escalatedChatIdsForDay(secondLineTimings, day);
+      let met = escalatedAll.size;
+      if (scopeGroup) {
+        const attribution = buildEscalationAttribution(allTimings, ctx);
+        met = [...escalatedAll].filter((id) => attribution.get(id)?.group === scopeGroup).length;
+      }
+      return {
+        ...buildTargetRatioIndicator(def, { count: arrivedIds.size, met }),
+        escalatedChats: met,
+        arrivedChats: arrivedIds.size,
       };
     }
 
@@ -402,6 +540,7 @@ export function computeMpspIndicators({
     dayTimings: dayTimings.length,
     kpiStats,
     kpiEmployees: scopedKpiEmployees,
+    arrivedChats: arrivedIds.size,
     group: scopeGroup,
     groupContext: ctx,
   };
@@ -459,10 +598,12 @@ function buildGroupResult(groupName, result, kpiSnapshot) {
 
 /** Создаёт полный снимок МПСП за закрытый день (без записи на диск). */
 export function buildMpspSnapshot({
-  day, lineKey, lineName, timings, kpiSnapshot, employeeGroups = [],
+  day, lineKey, lineName, timings, secondLineTimings = [], kpiSnapshot, employeeGroups = [],
   fixedAt = new Date().toISOString(), kpiRequired = true,
 }) {
-  const result = computeMpspIndicators({ day, timings, kpiSnapshot, employeeGroups });
+  const result = computeMpspIndicators({
+    day, timings, secondLineTimings, kpiSnapshot, employeeGroups,
+  });
   const fixedDay = mskDayOfMs(parseMs(fixedAt) ?? Date.now());
   const expectedNextDay = addIsoDays(day, 1);
   const backfilled = Boolean(fixedDay && expectedNextDay && fixedDay > expectedNextDay);
@@ -470,7 +611,7 @@ export function buildMpspSnapshot({
   const groups = {};
   for (const groupName of result.groupContext.groupNames) {
     const groupResult = computeMpspIndicators({
-      day, timings, kpiSnapshot, employeeGroups, group: groupName,
+      day, timings, secondLineTimings, kpiSnapshot, employeeGroups, group: groupName,
     });
     groups[groupName] = buildGroupResult(groupName, groupResult, kpiSnapshot);
   }
@@ -487,7 +628,9 @@ export function buildMpspSnapshot({
     indicators: result.indicators,
     chat: {
       dayTimings: result.dayTimings,
+      arrivedChats: result.arrivedChats,
     },
+    coverage: computeDayCoverage(timings, day),
     kpi: kpiMetaFromSnapshot(kpiSnapshot, null, result.groupContext.rootGroup),
     hasData: result.dayTimings > 0 || result.kpiEmployees.length > 0,
     groups,
@@ -523,7 +666,7 @@ function saveMpspSnapshot(snapshot) {
  * нулевые FG/CSAT.
  */
 export function ensureMpspSnapshots({
-  lineKey, lineName, timings, todayDay, kpiSnapshot = loadKpiLatest(),
+  lineKey, lineName, timings, secondLineTimings = [], todayDay, kpiSnapshot = loadKpiLatest(),
   employeeGroups = [], warnings = [], now = new Date(),
 }) {
   const existing = loadMpspSnapshots();
@@ -552,6 +695,7 @@ export function ensureMpspSnapshots({
       lineKey,
       lineName,
       timings,
+      secondLineTimings,
       kpiSnapshot: snapKpi,
       employeeGroups,
       fixedAt: now.toISOString(),
@@ -573,11 +717,12 @@ export function ensureMpspSnapshots({
 
 /** Данные МПСП для dataset.json: снимки по дням + актуальный KPI-снимок. */
 export function buildMpspData({
-  timings, lineKey, lineName, todayDay, kpiSnapshot = loadKpiLatest(),
+  timings, secondLineTimings = [], lineKey, lineName, todayDay, kpiSnapshot = loadKpiLatest(),
   employeeGroups = [], warnings = [], now = new Date(),
 }) {
   const { snapshots, added, skipped } = ensureMpspSnapshots({
-    lineKey, lineName, timings, todayDay, kpiSnapshot, employeeGroups, warnings, now,
+    lineKey, lineName, timings, secondLineTimings, todayDay, kpiSnapshot, employeeGroups,
+    warnings, now,
   });
   const days = {};
   for (const day of [...snapshots.keys()].sort()) days[day] = snapshots.get(day);

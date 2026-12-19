@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -19,6 +19,9 @@ import {
   CalendarDays,
   CalendarOff,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   MessageSquare,
   Stethoscope,
@@ -31,8 +34,12 @@ import {
 } from '../lib/constants';
 import { buildPeriodTrend, useViolationSummary } from '../lib/analytics';
 import {
-  fmtDateTime, fmtDayLabel, fmtNum, fmtRange, initials, pct,
+  fmtDate, fmtDateTime, fmtDayLabel, fmtNum, fmtRange, initials, pct,
 } from '../lib/format';
+import {
+  anchorFromDay, dayFromDate, monthLabelRu, rangeForAnchor,
+} from '../lib/chatFilters';
+import { averageMpspScopes, buildMpspDetailRows } from '../lib/mpsp';
 import {
   Card,
   CardHeader,
@@ -57,6 +64,7 @@ const MPSP_COLORS = {
   reaction: '#60a5fa',
   resumed: '#fb923c',
   iterations: '#a78bfa',
+  escalation: '#f87171',
   fg: '#2dd4bf',
   csat: '#f472b6',
   remaining: 'rgba(148, 163, 184, 0.16)',
@@ -82,53 +90,354 @@ function deltaVs(prev, cur) {
   return Math.round(((cur - prev) / prev) * 100);
 }
 
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function monthOfDay(day) {
+  const text = String(day || '');
+  if (/^\d{4}-\d{2}/.test(text)) return text.slice(0, 7);
+  return new Date().toISOString().slice(0, 7);
+}
+
+function shiftMonth(ym, delta) {
+  const [year, month] = String(ym).split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1 + delta, 1));
+  return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}`;
+}
+
+function buildMonthCells(ym) {
+  const [year, month] = String(ym).split('-').map(Number);
+  if (!year || !month) return [];
+  const first = new Date(Date.UTC(year, month - 1, 1));
+  const offset = (first.getUTCDay() + 6) % 7;
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const cells = [];
+  for (let i = 0; i < offset; i += 1) cells.push({ key: `e${i}`, empty: true });
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    const day = dayFromDate(new Date(Date.UTC(year, month - 1, d)));
+    cells.push({ key: day, day, num: d });
+  }
+  let tail = 0;
+  while (cells.length % 7 !== 0) {
+    cells.push({ key: `t${tail}`, empty: true });
+    tail += 1;
+  }
+  return cells;
+}
+
+function formatMpspPeriodLabel(startDay, endDay) {
+  if (!startDay) return '—';
+  const end = endDay || startDay;
+  return startDay === end ? fmtDate(startDay) : fmtRange(startDay, end);
+}
+
+const MPSP_COVERAGE_LABELS = {
+  none: 'данных нет',
+  partial: 'данные менее чем за полдня',
+  night_gap: 'нет данных за ночной промежуток 20–24, 0–8',
+  full: 'данные за весь день',
+};
+
+function coverageStatusOf(days, day) {
+  const snap = days?.[day];
+  if (!snap) return 'none';
+  const status = snap.coverage?.status;
+  if (status === 'none') return 'none';
+  if (status === 'partial' || status === 'night_gap' || status === 'full') return status;
+  return 'full';
+}
+
+function MpspPeriodPicker({ days, latestDay, value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [viewMonth, setViewMonth] = useState(() => monthOfDay(value?.end || value?.start || latestDay));
+  const [draftStart, setDraftStart] = useState(null);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointerDown = (event) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target)) {
+        setOpen(false);
+        setDraftStart(null);
+      }
+    };
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        setDraftStart(null);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown, { passive: true });
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const startDay = value?.start || latestDay || null;
+  const endDay = value?.end || startDay;
+  const rangeFrom = startDay && endDay && startDay <= endDay ? startDay : endDay;
+  const rangeTo = startDay && endDay && startDay <= endDay ? endDay : startDay;
+  const label = startDay ? formatMpspPeriodLabel(rangeFrom, rangeTo) : 'Выберите период';
+
+  const toggleOpen = () => {
+    if (!open) {
+      setViewMonth(monthOfDay(rangeTo || latestDay));
+      setDraftStart(null);
+    }
+    setOpen((prev) => !prev);
+  };
+
+  const applyRange = (a, b) => {
+    const start = a <= b ? a : b;
+    const end = a <= b ? b : a;
+    onChange({ start, end });
+  };
+
+  const handleDayClick = (day) => {
+    if (!draftStart) {
+      setDraftStart(day);
+      applyRange(day, day);
+      return;
+    }
+    applyRange(draftStart, day);
+    setDraftStart(null);
+    setOpen(false);
+  };
+
+  const handlePreset = (kind) => {
+    const anchor = rangeTo || latestDay || new Date().toISOString().slice(0, 10);
+    if (kind === 'day') {
+      const target = latestDay || anchor;
+      onChange({ start: target, end: target });
+      setViewMonth(monthOfDay(target));
+    } else {
+      const anchorKey = anchorFromDay(kind, anchor);
+      const range = rangeForAnchor(kind, anchorKey);
+      if (range) {
+        onChange({ start: range.start, end: range.end });
+        setViewMonth(monthOfDay(range.start));
+      }
+    }
+    setDraftStart(null);
+    setOpen(false);
+  };
+
+  const cells = buildMonthCells(viewMonth);
+  return (
+    <div className="mpsp-period-picker" ref={wrapRef}>
+      <span className="select-label">Период</span>
+      <button
+        type="button"
+        className={`mpsp-period-btn ${open ? 'is-open' : ''}`}
+        onClick={toggleOpen}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+      >
+        <CalendarDays size={14} />
+        <span className="mpsp-period-btn-label">{label}</span>
+        <ChevronDown size={14} className="mpsp-period-btn-chevron" />
+      </button>
+
+      {open ? (
+        <div className="mpsp-period-pop" role="dialog" aria-label="Выбор периода МПСП">
+          <div className="mpsp-cal-presets">
+            <button type="button" onClick={() => handlePreset('day')} title="Последний закрытый день">День</button>
+            <button type="button" onClick={() => handlePreset('week')} title="Неделя с выбранным днём (пн–вс)">Неделя</button>
+            <button type="button" onClick={() => handlePreset('month')} title="Месяц выбранного дня">Месяц</button>
+          </div>
+
+          <div className="mpsp-cal-nav">
+            <button
+              type="button"
+              className="mpsp-cal-nav-btn"
+              onClick={() => setViewMonth((m) => shiftMonth(m, -1))}
+              aria-label="Предыдущий месяц"
+            >
+              <ChevronLeft size={15} />
+            </button>
+            <span className="mpsp-cal-month">{monthLabelRu(viewMonth)}</span>
+            <button
+              type="button"
+              className="mpsp-cal-nav-btn"
+              onClick={() => setViewMonth((m) => shiftMonth(m, 1))}
+              aria-label="Следующий месяц"
+            >
+              <ChevronRight size={15} />
+            </button>
+          </div>
+
+          <div className="mpsp-cal-weekdays">
+            {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((weekday) => (
+              <span key={weekday}>{weekday}</span>
+            ))}
+          </div>
+
+          <div className="mpsp-cal-grid">
+            {cells.map((cell) => {
+              if (cell.empty) return <span key={cell.key} className="mpsp-cal-day is-empty" aria-hidden="true" />;
+              const status = coverageStatusOf(days, cell.day);
+              const statusClass = status === 'none'
+                ? 'has-none'
+                : status === 'partial'
+                  ? 'has-partial'
+                  : status === 'night_gap'
+                    ? 'has-night'
+                    : '';
+              const isEdge = cell.day === rangeFrom || cell.day === rangeTo;
+              const isInRange = Boolean(rangeFrom && rangeTo && cell.day > rangeFrom && cell.day < rangeTo);
+              return (
+                <button
+                  key={cell.key}
+                  type="button"
+                  className={`mpsp-cal-day ${statusClass} ${isEdge ? 'is-edge' : ''} ${isInRange ? 'in-range' : ''}`}
+                  onClick={() => handleDayClick(cell.day)}
+                  title={`${fmtDate(cell.day)} — ${MPSP_COVERAGE_LABELS[status]}`}
+                  aria-pressed={Boolean(isEdge || isInRange)}
+                >
+                  <span>{cell.num}</span>
+                  {statusClass ? (
+                    <i className={`mpsp-cal-mark ${statusClass}`} aria-hidden="true" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mpsp-cal-legend">
+            <span><i className="mpsp-cal-dot has-none" />нет данных</span>
+            <span><i className="mpsp-cal-dot has-partial" />меньше полдня</span>
+            <span><i className="mpsp-cal-dot has-night" />нет ночных данных 20–24, 0–8</span>
+            <span><i className="mpsp-cal-dot is-full" />данные за весь день</span>
+          </div>
+          <div className="mpsp-cal-hint">
+            Первый клик — начало периода, второй — конец. Дни без снимков МПСП в среднем не учитываются.
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export default function OverviewPage({ dataset, onNavigate }) {
   const periods = dataset.violations.periods || [];
   const [periodKey, setPeriodKey] = useState(periods.at(-1)?.key || '');
+  const [groupKey, setGroupKey] = useState('');
+  const [lineKey, setLineKey] = useState(
+    () => dataset.chats.line?.folder || dataset.chats.line?.key || dataset.chats.lines?.[0]?.folder || 'channel,334073',
+  );
+  const [mpspPeriod, setMpspPeriod] = useState(null);
+  const [mpspDetailAll, setMpspDetailAll] = useState(false);
+
+  // Группы для фильтров: реестр сотрудников + встречающиеся в событиях.
+  const groupOptions = useMemo(() => {
+    const set = new Set();
+    for (const g of dataset.employees?.groups || []) if (g?.name) set.add(g.name);
+    for (const p of periods) for (const e of p.events || []) if (e?.dept) set.add(e.dept);
+    return [...set].sort((a, b) => a.localeCompare(b, 'ru'));
+  }, [dataset.employees, periods]);
+
+  const employeeGroupByName = useMemo(() => {
+    const map = new Map();
+    for (const g of dataset.employees?.groups || []) {
+      for (const emp of g.employees || []) {
+        if (emp?.name && !map.has(emp.name)) map.set(emp.name, g.name);
+      }
+    }
+    return map;
+  }, [dataset.employees]);
+
+  // Верхний фильтр «Группа» сужает события отсутствий (и синхронно группу МПСП).
+  const scopedPeriods = useMemo(() => periods.map((p) => {
+    if (!groupKey) return p;
+    const events = (p.events || []).filter((e) => (
+      e.dept === groupKey || employeeGroupByName.get(e.name) === groupKey
+    ));
+    const byCategory = Object.fromEntries(
+      CATEGORY_KEYS.map((k) => [k, events.filter((e) => e.category === k).length]),
+    );
+    const deptStats = (p.deptStats || []).filter((d) => d.name === groupKey);
+    return { ...p, events, totalEvents: events.length, byCategory, deptStats };
+  }), [periods, groupKey, employeeGroupByName]);
 
   const periodIndex = Math.max(
     0,
-    periods.findIndex((p) => p.key === periodKey),
+    scopedPeriods.findIndex((p) => p.key === periodKey),
   );
-  const period = periods[periodIndex] || periods.at(-1) || null;
-  const prevPeriod = periodIndex > 0 ? periods[periodIndex - 1] : null;
+  const period = scopedPeriods[periodIndex] || scopedPeriods.at(-1) || null;
+  const prevPeriod = periodIndex > 0 ? scopedPeriods[periodIndex - 1] : null;
   const summary = useViolationSummary(period);
 
   const trend = useMemo(
     () =>
-      buildPeriodTrend(periods).map((row) => ({
+      buildPeriodTrend(scopedPeriods).map((row) => ({
         ...row,
         fullLabel: row.fullLabel,
       })),
-    [periods],
+    [scopedPeriods],
   );
 
-  const chatSnapshots = dataset.chats.snapshots || [];
+  // Верхний фильтр «Линия» выбирает линию для блока чатов.
+  const lineOptions = useMemo(() => {
+    if (dataset.chats.lines?.length) return dataset.chats.lines;
+    const key = dataset.chats.line?.folder || dataset.chats.line?.key || 'channel,334073';
+    return [{
+      key,
+      folder: key,
+      name: dataset.chats.line?.name || '1-я линия ЭДО',
+      channels: dataset.chats.line?.channels || [],
+    }];
+  }, [dataset.chats]);
+  const defaultLineKey = lineOptions[0]?.folder || lineOptions[0]?.key || 'channel,334073';
+  const activeLineKey = lineOptions.some((l) => (l.folder || l.key) === lineKey) ? lineKey : defaultLineKey;
+  const activeLineMeta = lineOptions.find((l) => (l.folder || l.key) === activeLineKey) || lineOptions[0];
+  const activeLineLabel = activeLineMeta?.name || '1-я линия ЭДО';
+  const activeLineData = activeLineKey === defaultLineKey
+    ? dataset.chats
+    : (dataset.chats.byLine?.[activeLineKey] || { snapshots: [] });
+  const chatSnapshots = activeLineData.snapshots || [];
   const latestSnap = chatSnapshots.at(-1) || null;
   const chatTotals = latestSnap?.totals || null;
 
-  // МПСП: показываем зафиксированные снимки закрытых дней (по умолчанию —
-  // последний закрытый день). Снимок сохраняется в data/history/mpsp и не
-  // пересчитывается при последующих обновлениях датасета.
-  const mpspDays = useMemo(
-    () => Object.keys(dataset.mpsp?.days || {}).sort().reverse(),
-    [dataset.mpsp],
-  );
-  const [mpspDay, setMpspDay] = useState(null);
-  const [mpspGroup, setMpspGroup] = useState('');
-  const [mpspDetailAll, setMpspDetailAll] = useState(false);
-  const activeMpspDay = mpspDay && dataset.mpsp?.days?.[mpspDay]
-    ? mpspDay
-    : (dataset.mpsp?.latestDay || mpspDays[0] || null);
-  const mpspSnap = activeMpspDay ? dataset.mpsp?.days?.[activeMpspDay] || null : null;
-  const mpspGroups = useMemo(
-    () => Object.keys(mpspSnap?.groups || {}).sort((a, b) => a.localeCompare(b, 'ru')),
-    [mpspSnap],
-  );
-  const activeMpspGroup = mpspGroup && mpspSnap?.groups?.[mpspGroup] ? mpspGroup : '';
-  const mpspScope = activeMpspGroup ? (mpspSnap?.groups?.[activeMpspGroup] || null) : mpspSnap;
+  // МПСП: снимки закрытых дней; период может включать несколько дней —
+  // итог и показатели усредняются только по дням, где есть данные.
+  const mpspDaysMap = dataset.mpsp?.days || {};
+  const mpspAllDays = useMemo(() => Object.keys(mpspDaysMap).sort(), [mpspDaysMap]);
+  const mpspLatestDay = dataset.mpsp?.latestDay || mpspAllDays.at(-1) || null;
+  const mpspGroups = useMemo(() => {
+    const set = new Set();
+    for (const day of Object.keys(dataset.mpsp?.days || {})) {
+      for (const name of Object.keys(dataset.mpsp.days[day]?.groups || {})) set.add(name);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, 'ru'));
+  }, [dataset.mpsp]);
+  const activeMpspGroup = groupKey && mpspGroups.includes(groupKey) ? groupKey : '';
   const mpspScopeLabel = activeMpspGroup || '1л ЭДО';
-  const mpspIndicators = mpspScope?.indicators || [];
+  const mpspStartDay = mpspPeriod?.start || mpspLatestDay || null;
+  const mpspEndDay = mpspPeriod?.end || mpspStartDay || null;
+  const [mpspRangeStart, mpspRangeEnd] = mpspStartDay && mpspEndDay && mpspStartDay > mpspEndDay
+    ? [mpspEndDay, mpspStartDay]
+    : [mpspStartDay, mpspEndDay];
+
+  const mpspDayScopes = useMemo(() => {
+    if (!mpspRangeStart || !mpspRangeEnd) return [];
+    const result = [];
+    for (const day of Object.keys(mpspDaysMap).sort()) {
+      if (day < mpspRangeStart || day > mpspRangeEnd) continue;
+      const snap = mpspDaysMap[day];
+      const scope = activeMpspGroup ? snap?.groups?.[activeMpspGroup] : snap;
+      if (!scope || scope.hasData === false || !Array.isArray(scope.indicators)) continue;
+      result.push({ day, snap, scope });
+    }
+    return result;
+  }, [mpspDaysMap, mpspRangeStart, mpspRangeEnd, activeMpspGroup]);
+
+  const mpspAverage = useMemo(() => averageMpspScopes(mpspDayScopes), [mpspDayScopes]);
+  const mpspIndicators = mpspAverage?.indicators || [];
   const mpspEarnedExact = mpspIndicators.reduce(
     (sum, ind) => sum + (Number(ind.earnedExact) || Number(ind.earned) || 0),
     0,
@@ -167,48 +476,21 @@ export default function OverviewPage({ dataset, onNavigate }) {
     );
   }
 
-  // Детализация МПСП по сотрудникам: чьи FG/CSAT ниже целей и на сколько
-  // п.п. они снизили вклад KPI относительно целевых 100% по этим показателям.
-  const mpspKpiMeta = mpspScope?.kpi || mpspSnap?.kpi || null;
-  const mpspFgThreshold = Number(mpspKpiMeta?.stats?.fg?.threshold ?? 90);
-  const mpspCsatThreshold = Number(mpspKpiMeta?.stats?.csat?.threshold ?? 4.5);
-  const mpspFgInd = mpspIndicators.find((ind) => ind.key === 'fg') || null;
-  const mpspCsatInd = mpspIndicators.find((ind) => ind.key === 'csat') || null;
-  const mpspFgWeight = Number(mpspFgInd?.weight) || 0;
-  const mpspCsatWeight = Number(mpspCsatInd?.weight) || 0;
-  const mpspFgCount = Number(mpspFgInd?.count) || 0;
-  const mpspCsatCount = Number(mpspCsatInd?.count) || 0;
-  const mpspKpiEmployees = Array.isArray(mpspKpiMeta?.employees) ? mpspKpiMeta.employees : [];
-  const mpspDetailRows = mpspKpiEmployees.map((emp) => {
-    const fg = emp.fg != null && Number.isFinite(Number(emp.fg)) ? Number(emp.fg) : null;
-    const csat = emp.csat != null && Number.isFinite(Number(emp.csat)) ? Number(emp.csat) : null;
-    const fgMet = fg == null ? null : fg > mpspFgThreshold;
-    const csatMet = csat == null ? null : csat > mpspCsatThreshold;
-    const fgEarned = fgMet && mpspFgCount > 0 ? mpspFgWeight / mpspFgCount : 0;
-    const fgPotential = fg != null && mpspFgCount > 0 ? mpspFgWeight / mpspFgCount : 0;
-    const csatEarned = csatMet && mpspCsatCount > 0 ? mpspCsatWeight / mpspCsatCount : 0;
-    const csatPotential = csat != null && mpspCsatCount > 0 ? mpspCsatWeight / mpspCsatCount : 0;
-    const earned = fgEarned + csatEarned;
-    const loss = Math.max(0, (fgPotential - fgEarned) + (csatPotential - csatEarned));
-    return {
-      id: emp.id,
-      name: emp.name,
-      fg,
-      csat,
-      fgMet,
-      csatMet,
-      earned,
-      loss,
-      hasScores: fg != null || csat != null,
-    };
-  }).sort((a, b) => (
-    b.loss - a.loss
-    || b.earned - a.earned
-    || String(a.name).localeCompare(String(b.name), 'ru')
-  ));
-  const mpspNegativeRows = mpspDetailRows.filter((row) => row.loss > 0.0005);
-  const mpspTotalLoss = mpspNegativeRows.reduce((sum, row) => sum + row.loss, 0);
+  // Детализация МПСП по сотрудникам за выбранный период (средние дневные
+  // вклад/недобор по FG и CSAT; дни без данных в среднем не участвуют).
+  const mpspDetail = buildMpspDetailRows(mpspDayScopes);
+  const mpspDetailRows = mpspDetail.rows;
+  const mpspNegativeRows = mpspDetail.negativeRows;
+  const mpspTotalLoss = mpspDetail.totalLoss;
   const mpspDetailVisible = mpspDetailAll ? mpspDetailRows : mpspNegativeRows;
+  const mpspFgThreshold = mpspDetail.thresholds.fg;
+  const mpspCsatThreshold = mpspDetail.thresholds.csat;
+  const mpspLatestScope = mpspDayScopes.at(-1) || null;
+  const mpspKpiMeta = mpspLatestScope?.scope?.kpi || mpspLatestScope?.snap?.kpi || null;
+  const mpspIncludedDaysLabel = mpspRangeStart && mpspRangeEnd && mpspRangeStart !== mpspRangeEnd
+    ? ` · учтено ${mpspDayScopes.length} дн.`
+    : '';
+  const mpspAveragedNote = mpspAverage?.averaged ? ` · среднее за ${mpspAverage.daysCount} дн.` : '';
 
   const totalDelta = deltaVs(prevPeriod?.totalEvents, summary.total);
   const pieData = CATEGORY_KEYS.map((key) => ({
@@ -235,89 +517,99 @@ export default function OverviewPage({ dataset, onNavigate }) {
       <PageHeader
         eyebrow="Сводка"
         title="Сводка аналитики"
-        subtitle={`Период: ${period.label} · данные по событиям и последний срез чатов`}
+        subtitle={`Период: ${period.label}${groupKey ? ` · ${groupKey}` : ''} · ${activeLineLabel} · данные по событиям и последний срез чатов`}
         actions={
-          <label className="select-wrap">
-            <span className="select-label">Период</span>
-            <select
-              className="select"
-              value={period.key}
-              onChange={(e) => setPeriodKey(e.target.value)}
-            >
-              {periods.map((p) => (
-                <option key={p.key} value={p.key}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="overview-filters">
+            <label className="select-wrap">
+              <span className="select-label">Период</span>
+              <select
+                className="select"
+                value={period.key}
+                onChange={(e) => setPeriodKey(e.target.value)}
+              >
+                {periods.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="select-wrap">
+              <span className="select-label">Группа</span>
+              <select
+                className="select overview-group-select"
+                value={groupKey}
+                onChange={(e) => {
+                  setGroupKey(e.target.value);
+                  setMpspDetailAll(false);
+                }}
+                aria-label="Группа"
+              >
+                <option value="">Все группы</option>
+                {groupOptions.map((group) => (
+                  <option key={group} value={group}>{group}</option>
+                ))}
+              </select>
+            </label>
+            <label className="select-wrap">
+              <span className="select-label">Линия</span>
+              <select
+                className="select overview-line-select"
+                value={activeLineKey}
+                onChange={(e) => setLineKey(e.target.value)}
+                aria-label="Линия"
+              >
+                {lineOptions.map((line) => {
+                  const key = line.folder || line.key;
+                  return <option key={key} value={key}>{line.name}</option>;
+                })}
+              </select>
+            </label>
+          </div>
         }
       />
 
       <Card className="mpsp-card">
         <CardHeader
           title="МПСП"
-          subtitle={
-            mpspSnap
-              ? `Мульти-показательная система поддержки · ${mpspScopeLabel} · закрытый день ${fmtDayLabel(mpspSnap.day)}`
-              : 'Мульти-показательная система поддержки · расчёт по данным закрытого дня'
-          }
+          subtitle="Мульти-показательная система поддержки"
           actions={
-            mpspSnap ? (
-              <div className="mpsp-controls">
-                {mpspGroups.length > 0 ? (
-                  <label className="select-wrap select-wrap-compact mpsp-group-select">
-                    <span className="select-label">Группа</span>
-                    <select
-                      className="select"
-                      value={activeMpspGroup}
-                      onChange={(e) => {
-                        setMpspGroup(e.target.value);
-                        setMpspDetailAll(false);
-                      }}
-                      aria-label="Группа для расчёта МПСП"
-                    >
-                      <option value="">1л ЭДО</option>
-                      {mpspGroups.map((group) => (
-                        <option key={group} value={group}>{group}</option>
-                      ))}
-                    </select>
-                  </label>
-                ) : null}
-                {mpspDays.length > 1 ? (
-                  <label className="select-wrap select-wrap-compact mpsp-day-select">
-                    <span className="select-label">Закрытый день</span>
-                    <select
-                      className="select"
-                      value={activeMpspDay}
-                      onChange={(e) => setMpspDay(e.target.value)}
-                      aria-label="Закрытый день для расчёта МПСП"
-                    >
-                      {mpspDays.map((day) => (
-                        <option key={day} value={day}>
-                          {fmtDayLabel(day)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : (
-                  <span className="mpsp-fixed-pill">
-                    Закрытый день · {fmtDayLabel(mpspSnap.day)}
-                  </span>
-                )}
-              </div>
-            ) : null
+            <div className="mpsp-controls">
+              <label className="select-wrap select-wrap-compact mpsp-group-select">
+                <span className="select-label">Группа</span>
+                <select
+                  className="select"
+                  value={activeMpspGroup}
+                  onChange={(e) => {
+                    setGroupKey(e.target.value);
+                    setMpspDetailAll(false);
+                  }}
+                  aria-label="Группа для расчёта МПСП"
+                >
+                  <option value="">1л ЭДО</option>
+                  {mpspGroups.map((group) => (
+                    <option key={group} value={group}>{group}</option>
+                  ))}
+                </select>
+              </label>
+              <MpspPeriodPicker
+                days={mpspDaysMap}
+                latestDay={mpspLatestDay}
+                value={mpspRangeStart ? { start: mpspRangeStart, end: mpspRangeEnd } : null}
+                onChange={(next) => {
+                  setMpspPeriod(next);
+                  setMpspDetailAll(false);
+                }}
+              />
+            </div>
           }
         />
-        {!mpspSnap ? (
+        {!mpspAverage ? (
           <EmptyState
-            title="Нет зафиксированного расчёта МПСП"
-            text="МПСП фиксируется после закрытия дня, когда в данных есть тайминги чатов и KPI-снимок FG/CSAT из Saby. Проверьте синхронизацию KPI или повторите сбор данных."
-          />
-        ) : !mpspScope || mpspScope.hasData === false ? (
-          <EmptyState
-            title="Нет данных по выбранной группе"
-            text={`За закрытый день ${fmtDayLabel(mpspSnap.day)} в таймингах чатов и KPI-схеме нет сотрудников группы «${mpspScopeLabel}». Выберите другую группу или закрытый день.`}
+            title={mpspRangeStart ? 'Нет данных за выбранный период' : 'Нет зафиксированного расчёта МПСП'}
+            text={mpspRangeStart
+              ? `За период ${formatMpspPeriodLabel(mpspRangeStart, mpspRangeEnd)} нет зафиксированных снимков МПСП по группе «${mpspScopeLabel}». Дни без данных не учитываются в среднем — выберите другой период или группу.`
+              : 'МПСП фиксируется после закрытия дня, когда в данных есть тайминги чатов и KPI-снимок FG/CSAT из Saby. Проверьте синхронизацию KPI или повторите сбор данных.'}
           />
         ) : (
           <>
@@ -353,8 +645,8 @@ export default function OverviewPage({ dataset, onNavigate }) {
                     />
                   </PieChart>
                 </ResponsiveContainer>
-                <div className="mpsp-center" aria-label={`Итог МПСП ${fmtScore(mpspScope.total)} процентов`}>
-                  <div className="mpsp-total">{fmtScore(mpspScope.total)}%</div>
+                <div className="mpsp-center" aria-label={`Итог МПСП ${fmtScore(mpspAverage.total)} процентов`}>
+                  <div className="mpsp-total">{fmtScore(mpspAverage.total)}%</div>
                   <div className="mpsp-total-cap">итог МПСП</div>
                   <div className="mpsp-total-sub">{fmtScore(mpspEarnedExact)} из 100 п.п.</div>
                 </div>
@@ -362,12 +654,16 @@ export default function OverviewPage({ dataset, onNavigate }) {
 
               <div className="mpsp-meta">
                 <div className="mpsp-meta-row">
-                  <span>Зафиксировано</span>
-                  <b>{fmtDateTime(mpspSnap.fixedAt)}</b>
+                  <span>Последняя фиксация</span>
+                  <b>
+                    {mpspLatestScope?.snap?.fixedAt
+                      ? fmtDateTime(mpspLatestScope.snap.fixedAt)
+                      : '—'}
+                  </b>
                 </div>
                 <div className="mpsp-meta-row">
-                  <span>Чаты закрытого дня</span>
-                  <b>{fmtDayLabel(mpspSnap.day)}</b>
+                  <span>Период</span>
+                  <b>{formatMpspPeriodLabel(mpspRangeStart, mpspRangeEnd)}{mpspIncludedDaysLabel}</b>
                 </div>
                 <div className="mpsp-meta-row">
                   <span>FG и CSAT</span>
@@ -390,13 +686,22 @@ export default function OverviewPage({ dataset, onNavigate }) {
                 </a>
               ) : null}
 
-              <p className="mpsp-note">
-                Итог — сумма вкладов по весам: вес показателя × достижение цели.
-                Для возобновлённых чатов при превышении 5% вклад снижается
-                пропорционально (5% / факт). Доли FG и CSAT считаются от
-                сотрудников с заполненной оценкой в KPI-схеме. Снимок закрытого
-                дня не пересчитывается при последующих обновлениях данных.
-              </p>
+              <details className="mpsp-formula">
+                <summary>Как считается итог МПСП</summary>
+                <div className="mpsp-formula-body">
+                  <p>
+                    Итог — сумма вкладов по весам: вес показателя × достижение цели.
+                    Для возобновлённых чатов и эскалаций на 2л при превышении 5% вклад
+                    снижается пропорционально (5% / факт). Доли FG и CSAT считаются от
+                    сотрудников с заполненной оценкой в KPI-схеме. Снимок закрытого дня
+                    не пересчитывается при последующих обновлениях данных.
+                  </p>
+                  <p>
+                    За период итог и показатели усредняются по дням, в которых есть
+                    зафиксированные данные; дни без записей МПСП не учитываются.
+                  </p>
+                </div>
+              </details>
             </div>
 
             <div className="mpsp-widgets" aria-label="Показатели МПСП">
@@ -450,8 +755,8 @@ export default function OverviewPage({ dataset, onNavigate }) {
                   <h4 className="mpsp-detail-title">Детализация: сотрудники, повлиявшие на МПСП</h4>
                   <p className="mpsp-detail-sub">
                     {mpspDetailRows.length
-                      ? `FG и CSAT ниже целей снизили итог на ${fmtScore(mpspTotalLoss)} п.п. · ${mpspScopeLabel} · сначала сотрудники со снижением`
-                      : `FG и CSAT · ${mpspScopeLabel}`}
+                      ? `FG и CSAT ниже целей снизили итог на ${fmtScore(mpspTotalLoss)} п.п.${mpspAveragedNote} · ${mpspScopeLabel} · сначала сотрудники со снижением`
+                      : `FG и CSAT${mpspAveragedNote} · ${mpspScopeLabel}`}
                   </p>
                 </div>
                 {mpspDetailRows.length > 0 ? (
@@ -499,8 +804,8 @@ export default function OverviewPage({ dataset, onNavigate }) {
                     const neutral = !row.hasScores;
                     const rowClass = failed ? 'is-bad' : neutral ? 'is-empty' : 'is-good';
                     const impactTitle = failed
-                      ? `Недобор к цели: −${fmtScore(row.loss)} п.п. · FG: ${fmtMpspKpiValue(row.fg)} (${row.fgMet === null ? 'нет оценки' : row.fgMet ? 'цель достигнута' : 'ниже цели'}) · CSAT: ${fmtMpspKpiValue(row.csat)} (${row.csatMet === null ? 'нет оценки' : row.csatMet ? 'цель достигнута' : 'ниже цели'})`
-                      : `Вклад в итог: +${fmtScore(row.earned)} п.п.`;
+                      ? `${mpspAverage?.averaged ? 'Средний недобор за день' : 'Недобор к цели'}: −${fmtScore(row.loss)} п.п. · FG: ${fmtMpspKpiValue(row.fg)} (${row.fgMet === null ? 'нет оценки' : row.fgMet ? 'цель достигнута' : 'ниже цели'}) · CSAT: ${fmtMpspKpiValue(row.csat)} (${row.csatMet === null ? 'нет оценки' : row.csatMet ? 'цель достигнута' : 'ниже цели'})`
+                      : `${mpspAverage?.averaged ? 'Средний вклад за день' : 'Вклад в итог'}: +${fmtScore(row.earned)} п.п.`;
                     return (
                       <div
                         className={`mpsp-detail-row ${rowClass}`}
@@ -787,7 +1092,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
               Чаты
             </div>
             <div className="chat-banner-sub">
-              Последний срез: {latestSnap ? fmtDateTime(latestSnap.ts.replace(' ', 'T')) : 'нет данных'}
+              {activeLineLabel} · Последний срез: {latestSnap ? fmtDateTime(latestSnap.ts.replace(' ', 'T')) : 'нет данных'}
               {latestSnap ? ` · ${latestSnap.rows.length} операторов в срезе` : ''}
             </div>
           </div>

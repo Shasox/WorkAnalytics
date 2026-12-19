@@ -999,8 +999,13 @@ export function buildDataset() {
     latestDay: null, days: {}, kpi: null, sourceUrl: null, addedDays: [], skippedDays: [],
   };
   try {
+    // Тайминги 2-й ступени (2л ЭДО и БП / 2л ЭДО Ир) — для «Эскалации на 2л».
+    const secondLineTimings = Object.entries(chats.byLine || {})
+      .filter(([lineKey]) => lineKey !== CHAT_LINE.folder)
+      .flatMap(([, lineData]) => lineData?.chatTimings || []);
     mpsp = buildMpspData({
       timings: chats.chatTimings || [],
+      secondLineTimings,
       lineKey: CHAT_LINE.folder,
       lineName: chats.line?.name || CHAT_LINE.name,
       todayDay: mskStamp().day,
