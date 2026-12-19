@@ -40,9 +40,12 @@ import {
 import { CHAT_METRICS, CHAT_METRIC_KEYS } from '../lib/constants';
 import { handoffMeta, summarizeOperatorDay } from '../lib/analytics';
 import {
-  PERIOD_OPTIONS, anchorFromDay, anchorToDay, buildPeriodSeries, monthLabelRu, rangeForAnchor,
+  PERIOD_OPTIONS, anchorFromDay, anchorToDay, buildRangeSeries, chartStepMinutesForDays,
+  monthLabelRu, rangeDaysCount, rangeForAnchor,
 } from '../lib/chatFilters';
-import { fmtDate, fmtDateShort, fmtDateTime, fmtDayLabel, fmtDuration, fmtNum, initials } from '../lib/format';
+import { usePersistentState } from '../lib/persistentState';
+import { fmtDate, fmtDateShort, fmtDateTime, fmtDayLabel, fmtDuration, fmtNum, fmtRange, initials } from '../lib/format';
+import PeriodRangePicker from '../components/PeriodRangePicker';
 import {
   Badge,
   Card,
@@ -576,7 +579,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           channels: dataset.chats.line?.channels || [],
         }]
   ), [dataset, defaultLineKey]);
-  const [lineKey, setLineKey] = useState(null);
+  const [lineKey, setLineKey] = usePersistentState('chats.lineKey', null);
   const effectiveLineKey = lineKey && lineOptions.some((l) => l.folder === lineKey)
     ? lineKey
     : defaultLineKey;
@@ -600,24 +603,24 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const lineName = activeLine?.name || dataset.chats.line?.name || '1-я линия ЭДО';
   const latestDataDay = days.at(-1) || new Date().toISOString().slice(0, 10);
 
-  const [period, setPeriod] = useState('day');
-  const [selectedDay, setSelectedDay] = useState(null);
-  const [group, setGroup] = useState('');
-  const [selectedEmployees, setSelectedEmployees] = useState([]);
-  const [metrics, setMetrics] = useState(DEFAULT_METRICS);
-  const [topMode, setTopMode] = useState('completed');
-  const [handoffKind, setHandoffKind] = useState('all');
-  const [detailStatus, setDetailStatus] = useState('closed');
+  const [chatRange, setChatRange] = usePersistentState('chats.range', null);
+  const [group, setGroup] = usePersistentState('chats.group', '');
+  const [selectedEmployees, setSelectedEmployees] = usePersistentState('chats.selectedEmployees', []);
+  const [metrics, setMetrics] = usePersistentState('chats.metrics', DEFAULT_METRICS);
+  const [topMode, setTopMode] = usePersistentState('chats.topMode', 'completed');
+  const [handoffKind, setHandoffKind] = usePersistentState('chats.handoffKind', 'all');
+  const [detailStatus, setDetailStatus] = usePersistentState('chats.detailStatus', 'closed');
   const [expandedDetailChats, setExpandedDetailChats] = useState(() => new Set());
-  const [timeFilters, setTimeFilters] = useState({ reaction: '', iteration: '', solution: '' });
-  const [timeEmployeeFilter, setTimeEmployeeFilter] = useState([]);
-  const [timeChatQuery, setTimeChatQuery] = useState('');
+  const [timeFilters, setTimeFilters] = usePersistentState('chats.timeFilters', { reaction: '', iteration: '', solution: '' });
+  const [timeEmployeeFilter, setTimeEmployeeFilter] = usePersistentState('chats.timeEmployeeFilter', []);
+  const [timeChatQuery, setTimeChatQuery] = usePersistentState('chats.timeChatQuery', '');
   const [chartZoom, setChartZoom] = useState(1);
   const [chartPan, setChartPan] = useState(0.5);
   const [chartPanning, setChartPanning] = useState(false);
   const chartBoxRef = useRef(null);
   const chartPanDragRef = useRef(null);
   const operatorsScrollRef = useRef(null);
+  const prevLineRef = useRef(effectiveLineKey);
   const [operatorsListMaxHeight, setOperatorsListMaxHeight] = useState(null);
   const [collectOpen, setCollectOpen] = useState(false);
   const [collectMode, setCollectMode] = useState('choose');
@@ -645,9 +648,12 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     return () => document.removeEventListener('keydown', onKey);
   }, [collectOpen, uploading, reportLoading]);
 
-  // При смене линии сбрасываем фильтры сотрудников/групп и выбранный день,
-  // чтобы все данные страницы относились только к выбранной линии.
+  // При смене линии сбрасываем фильтры сотрудников/групп и выбранный период,
+  // чтобы все данные страницы относились только к выбранной линии. На первом
+  // монтировании восстановленные из sessionStorage фильтры не трогаем.
   useEffect(() => {
+    if (prevLineRef.current === effectiveLineKey) return;
+    prevLineRef.current = effectiveLineKey;
     setGroup('');
     setSelectedEmployees([]);
     setHandoffKind('all');
@@ -656,16 +662,30 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     setTimeEmployeeFilter([]);
     setTimeChatQuery('');
     setExpandedDetailChats(new Set());
-    setSelectedDay(null);
+    setChatRange(null);
   }, [effectiveLineKey]);
 
-  const effectiveDay = selectedDay && /^\d{4}-\d{2}-\d{2}$/.test(selectedDay) && anchorToDay('day', selectedDay)
-    ? selectedDay
+  const restoredRange = chatRange
+    && /^\d{4}-\d{2}-\d{2}$/.test(String(chatRange.start || ''))
+    && /^\d{4}-\d{2}-\d{2}$/.test(String(chatRange.end || ''))
+    && anchorToDay('day', chatRange.start)
+    && anchorToDay('day', chatRange.end)
+    ? chatRange
+    : null;
+  const rangeStart = restoredRange
+    ? (restoredRange.start <= restoredRange.end ? restoredRange.start : restoredRange.end)
     : latestDataDay;
-  const effectiveAnchor = anchorFromDay(period, effectiveDay);
-  const range = rangeForAnchor(period, effectiveAnchor) || rangeForAnchor('day', latestDataDay);
-  const rangeStart = range.start;
-  const rangeEnd = range.end;
+  const rangeEnd = restoredRange
+    ? (restoredRange.start <= restoredRange.end ? restoredRange.end : restoredRange.start)
+    : latestDataDay;
+  const rangeDays = rangeDaysCount(rangeStart, rangeEnd);
+  const isSingleDay = rangeStart === rangeEnd;
+  const chartStepMinutes = isSingleDay ? 1 : chartStepMinutesForDays(rangeDays);
+  const chartStepLabel = chartStepMinutes >= 1440
+    ? '1 день'
+    : chartStepMinutes >= 60 && chartStepMinutes % 60 === 0
+      ? `${chartStepMinutes / 60} ч`
+      : `${chartStepMinutes} мин`;
 
   // Закрытый период (день/неделя/месяц/год уже закончился): в KPI-карточках
   // оставляем только итоговые «Завершено» и «Возобновлено». Диаграмма
@@ -673,19 +693,36 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   // («Новые», «В работе», «Неотвеченные», «Отвеченные» и др.) по срезам.
   const isClosedDay = rangeEnd < mskTodayDay();
 
-  const rangeLabel = period === 'day'
-    ? fmtDayLabel(rangeStart)
-    : period === 'week'
-      ? `${fmtDate(rangeStart)} — ${fmtDate(rangeEnd)}`
-      : period === 'month'
-        ? monthLabelRu(rangeStart.slice(0, 7))
-        : `${rangeStart.slice(0, 4)} год`;
+  const rangeLabel = isSingleDay ? fmtDayLabel(rangeStart) : fmtRange(rangeStart, rangeEnd);
 
-  const yearOptions = useMemo(() => {
-    const set = new Set(days.map((d) => d.slice(0, 4)));
-    set.add(rangeStart.slice(0, 4));
-    return [...set].sort().reverse();
-  }, [days, rangeStart]);
+  // Наличие срезов по дням для календаря выбора периода.
+  const chatCoverageById = useMemo(() => {
+    const map = new Map();
+    for (const snap of snapshots) {
+      const day = snap?.day;
+      if (!day) continue;
+      const prev = map.get(day) || { count: 0, live: 0 };
+      prev.count += 1;
+      if (snap.source === 'live') prev.live += 1;
+      map.set(day, prev);
+    }
+    return map;
+  }, [snapshots]);
+  const chatDayStatus = (day) => {
+    const info = chatCoverageById.get(day);
+    if (!info) return 'none';
+    return info.live >= 300 ? 'full' : 'partial';
+  };
+  const CHAT_STATUS_LABELS = {
+    none: 'данных нет',
+    partial: 'неполный день / загрузка',
+    full: 'данные за день',
+  };
+  const CHAT_CAL_LEGEND = [
+    { status: 'none', label: 'нет данных' },
+    { status: 'partial', label: 'неполный день / загрузка' },
+    { status: 'full', label: 'данные за день' },
+  ];
 
   const nameToGroup = useMemo(() => {
     const map = new Map();
@@ -918,31 +955,48 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
 
   const chartSnapshots = useMemo(() => {
     if (!metrics.includes('resumed')) return scopedSnapshots;
+    if (!isSingleDay) {
+      return scopedSnapshots.map((snap) => ({
+        ...snap,
+        totals: { ...(snap.totals || {}), resumed: 0 },
+      }));
+    }
     return scopedSnapshots.map((snap, idx) => {
       const dayMap = resumedByDay.get(snap.day);
       let value = 0;
       if (dayMap && dayMap.size) {
-        if (period === 'day') {
-          const snapMs = parseTimingMs(snap.iso || snap.ts);
-          const prevSnap = idx > 0 && scopedSnapshots[idx - 1]?.day === snap.day
-            ? scopedSnapshots[idx - 1]
-            : null;
-          const prevMs = prevSnap ? parseTimingMs(prevSnap.iso || prevSnap.ts) : null;
-          for (const ms of dayMap.values()) {
-            if (snapMs != null && ms <= snapMs && (prevMs == null || ms > prevMs)) value += 1;
-          }
-        } else {
-          value = dayMap.size;
+        const snapMs = parseTimingMs(snap.iso || snap.ts);
+        const prevSnap = idx > 0 && scopedSnapshots[idx - 1]?.day === snap.day
+          ? scopedSnapshots[idx - 1]
+          : null;
+        const prevMs = prevSnap ? parseTimingMs(prevSnap.iso || prevSnap.ts) : null;
+        for (const ms of dayMap.values()) {
+          if (snapMs != null && ms <= snapMs && (prevMs == null || ms > prevMs)) value += 1;
         }
       }
       return { ...snap, totals: { ...(snap.totals || {}), resumed: value } };
     });
-  }, [scopedSnapshots, resumedByDay, metrics, period]);
+  }, [scopedSnapshots, resumedByDay, metrics, isSingleDay]);
 
-  const series = useMemo(
-    () => buildPeriodSeries(chartSnapshots, period, metrics),
-    [chartSnapshots, period, metrics],
-  );
+  const series = useMemo(() => {
+    const base = buildRangeSeries(chartSnapshots, rangeStart, rangeEnd, metrics);
+    if (isSingleDay || !metrics.includes('resumed')) return base;
+    // Для многодневного периода «Возобновлённые» раскладываем по тем же
+    // временным интервалам, что и остальные метрики диаграммы.
+    const counts = new Map();
+    for (const [day, dayMap] of resumedByDay) {
+      for (const ms of dayMap.values()) {
+        const msk = new Date(Number(ms) + 3 * 60 * 60 * 1000);
+        const minuteOfDay = msk.getUTCHours() * 60 + msk.getUTCMinutes();
+        const bucketMinute = Math.floor(minuteOfDay / chartStepMinutes) * chartStepMinutes;
+        const hh = String(Math.floor(bucketMinute / 60)).padStart(2, '0');
+        const mm = String(bucketMinute % 60).padStart(2, '0');
+        const key = `${day} ${hh}:${mm}`;
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+    }
+    return base.map((row) => ({ ...row, resumed: counts.get(row.key) || 0 }));
+  }, [chartSnapshots, rangeStart, rangeEnd, metrics, isSingleDay, chartStepMinutes, resumedByDay]);
 
   // Для дневного графика «Завершённые» — свечки вниз от линии «В работе»:
   // прозрачная база (в работе − закрыто за интервал) + видимая свечка высотой
@@ -952,10 +1006,10 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     const delta = Number(row.completedDelta) || 0;
     return {
       ...row,
-      completedCandleBase: period === 'day' ? Math.max(0, work - delta) : 0,
-      completedCandle: period === 'day' ? delta : 0,
+      completedCandleBase: isSingleDay ? Math.max(0, work - delta) : 0,
+      completedCandle: isSingleDay ? delta : 0,
     };
-  }), [series, period]);
+  }), [series, isSingleDay]);
 
   // Масштабирование «Динамики показателей»: окно из части точек + сдвиг по оси X.
   // При увеличении масштаба точки расходятся по ширине, ось Y пересчитывает
@@ -976,7 +1030,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     setChartPan(0.5);
     setChartPanning(false);
     chartPanDragRef.current = null;
-  }, [period, effectiveLineKey, rangeStart, rangeEnd]);
+  }, [effectiveLineKey, rangeStart, rangeEnd]);
 
   useEffect(() => {
     if (chartZoom <= 1) setChartPan(0.5);
@@ -1400,25 +1454,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     });
   };
 
-  // Якорный день хранится отдельно: при смене периода (день→неделя→месяц→год)
-  // сохраняется та же календарная дата, а поле даты меняет гранулярность.
-  const handlePeriodChange = (nextPeriod) => {
-    setPeriod(nextPeriod);
-  };
-
-  const handleAnchorChange = (value) => {
-    if (!value) return;
-    if (period === 'year') {
-      const candidate = `${value}-${effectiveDay.slice(5)}`;
-      if (anchorToDay('day', candidate)) {
-        setSelectedDay(candidate);
-        return;
-      }
-    }
-    const day = anchorToDay(period, value);
-    if (day) setSelectedDay(day);
-  };
-
   const handleGroupChange = (value) => {
     setGroup(value);
     if (value && selectedEmployees.length) {
@@ -1491,10 +1526,24 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
 
   const openCollectModal = () => {
     resetCollectState();
-    // По умолчанию отчёт открывается с теми же периодом/линией/группой,
-    // что и страница; в модальном окне их можно изменить независимо.
-    setReportPeriod(period);
-    setReportSelectedDay(effectiveDay);
+    // По умолчанию отчёт открывается с тем же периодом/линией/группой,
+    // что и страница (для произвольного диапазона — по ближайшему пресету);
+    // в модальном окне их можно изменить независимо.
+    let preset = { period: 'day', day: rangeEnd };
+    if (isSingleDay) {
+      preset = { period: 'day', day: rangeStart };
+    } else {
+      for (const kind of ['week', 'month']) {
+        const anchorKey = anchorFromDay(kind, rangeStart);
+        const candidate = rangeForAnchor(kind, anchorKey);
+        if (candidate && candidate.start === rangeStart && candidate.end === rangeEnd) {
+          preset = { period: kind, day: rangeStart };
+          break;
+        }
+      }
+    }
+    setReportPeriod(preset.period);
+    setReportSelectedDay(preset.day);
     setReportLineKey(effectiveLineKey);
     setReportGroup(group);
     setCollectOpen(true);
@@ -1706,38 +1755,16 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           ))}
         </select>
       </label>
-      <label className="select-wrap">
-        <span className="select-label">Период</span>
-        <select
-          className="select"
-          value={period}
-          onChange={(e) => handlePeriodChange(e.target.value)}
-        >
-          {PERIOD_OPTIONS.map((p) => (
-            <option key={p.key} value={p.key}>{p.label}</option>
-          ))}
-        </select>
-      </label>
-      {period === 'year' ? (
-        <select
-          className="date-input"
-          aria-label="Год"
-          value={effectiveAnchor}
-          onChange={(e) => handleAnchorChange(e.target.value)}
-        >
-          {yearOptions.map((y) => (
-            <option key={y} value={y}>{y}</option>
-          ))}
-        </select>
-      ) : (
-        <input
-          className="date-input"
-          type={period === 'day' ? 'date' : period === 'week' ? 'week' : 'month'}
-          aria-label={period === 'day' ? 'Дата' : period === 'week' ? 'Неделя' : 'Месяц'}
-          value={effectiveAnchor}
-          onChange={(e) => handleAnchorChange(e.target.value)}
-        />
-      )}
+      <PeriodRangePicker
+        latestDay={latestDataDay}
+        value={{ start: rangeStart, end: rangeEnd }}
+        onChange={(next) => setChatRange(next)}
+        statusOf={chatDayStatus}
+        statusLabels={CHAT_STATUS_LABELS}
+        legend={CHAT_CAL_LEGEND}
+        hint="Первый клик — начало периода, второй — конец. Для периода больше одного дня диаграмма агрегируется по интервалам от 10 минут."
+        dialogLabel="Выбор периода чатов"
+      />
     </div>
   );
 
@@ -1903,8 +1930,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const seriesTitle = (props) => {
     const point = props?.payload?.[0]?.payload;
     if (!point) return '';
-    if (period === 'day') return `${fmtDate(point.day)} · ${point.label}`;
-    if (period === 'year') return monthLabelRu(point.day);
+    if (isSingleDay) return `${fmtDate(point.day)} · ${point.label}`;
+    if (point.timeLabel) return `${fmtDayLabel(point.day)} · ${point.timeLabel}`;
     return fmtDayLabel(point.day);
   };
 
@@ -1913,8 +1940,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     : statCards;
   const hasCompletedMetric = metrics.includes('completed');
   const lineMetrics = metrics.filter((m) => m !== 'completed');
-  const showCompletedCandles = hasCompletedMetric && period === 'day';
-  const showCompletedBars = hasCompletedMetric && period !== 'day';
+  const showCompletedCandles = hasCompletedMetric && isSingleDay;
+  const showCompletedBars = hasCompletedMetric && !isSingleDay;
   const showWorkBaseline = hasCompletedMetric && !metrics.includes('inProgress');
   const dynamicsTooltip = (props) => {
     const payload = (props?.payload || []).filter((item) => item?.dataKey !== 'completedCandleBase');
@@ -2051,7 +2078,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                   tick={{ fill: '#8b98b8', fontSize: 12 }}
                   axisLine={false}
                   tickLine={false}
-                  minTickGap={period === 'day' ? 44 : 20}
+                  minTickGap={isSingleDay ? 44 : 68}
                 />
                 <YAxis
                   yAxisId="left"
@@ -2081,7 +2108,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                     name={CHAT_METRICS[m].label}
                     stroke={CHAT_METRICS[m].color}
                     strokeWidth={2.2}
-                    dot={period !== 'day' && chartData.length <= 40 ? { r: 2.5, strokeWidth: 0, fill: CHAT_METRICS[m].color } : false}
+                    dot={!isSingleDay && chartData.length <= 60 ? { r: 2.5, strokeWidth: 0, fill: CHAT_METRICS[m].color } : false}
                     activeDot={{ r: 4, strokeWidth: 0, fill: CHAT_METRICS[m].color }}
                     isAnimationActive={false}
                   />
@@ -2165,11 +2192,16 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               </div>
             </>
           ) : null}
-          {hasCompletedMetric ? (
+          {hasCompletedMetric || !isSingleDay ? (
             <div className="chart-note">
-              {showCompletedCandles
-                ? 'Завершённые — свечки вниз от линии «В работе»: высота показывает, сколько чатов закрылось между соседними срезами (разница счетчика завершённых).'
-                : 'Завершённые — столбцы: сколько чатов закрылось за интервал (день / месяц).'}
+              {!isSingleDay
+                ? `Период ${rangeDays} дн.: данные агрегированы с шагом ${chartStepLabel}. `
+                : ''}
+              {hasCompletedMetric
+                ? (showCompletedCandles
+                  ? 'Завершённые — свечки вниз от линии «В работе»: высота показывает, сколько чатов закрылось между соседними срезами (разница счетчика завершённых).'
+                  : `Завершённые — столбцы: сколько чатов закрылось за интервал (шаг ${chartStepLabel}).`)
+                : ''}
             </div>
           ) : null}
           {employeeLegend.length ? (

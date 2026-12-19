@@ -535,7 +535,7 @@ function buildEnrichedPrintedTiming(p, enrich, operatorUuid) {
       solutionBasis = 'last_message';
     }
   }
-  const solutionSec = safeTakenMs != null && solutionEndMs != null
+  let solutionSec = safeTakenMs != null && solutionEndMs != null
     ? Math.max(0, Math.round((solutionEndMs - safeTakenMs) / 1000))
     : null;
   if (noReply) {

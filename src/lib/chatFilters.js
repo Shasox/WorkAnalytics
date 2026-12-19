@@ -197,3 +197,133 @@ export function buildPeriodSeries(snapshots, period, metrics) {
   }
   return rows;
 }
+
+export function rangeDaysCount(startDay, endDay) {
+  const start = parseDay(startDay);
+  const end = parseDay(endDay || startDay);
+  if (!start || !end) return 1;
+  return Math.max(1, Math.floor(Math.abs(end - start) / DAY_MS) + 1);
+}
+
+/**
+ * Шаг агрегации «Динамики показателей» для периода больше одного дня.
+ * Для одного дня точки идут по минутным срезам, для диапазона — по
+ * 10/15/30/60/120/360/1440-минутным интервалам в зависимости от длительности.
+ */
+export function chartStepMinutesForDays(days) {
+  const n = Math.max(1, Math.floor(Number(days) || 1));
+  if (n <= 1) return 1;
+  if (n <= 2) return 10;
+  if (n <= 4) return 15;
+  if (n <= 7) return 30;
+  if (n <= 14) return 60;
+  if (n <= 31) return 120;
+  if (n <= 92) return 360;
+  return 1440;
+}
+
+function snapshotDayOf(snap) {
+  const day = String(snap?.day || '');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(day)) return day;
+  const ts = String(snap?.ts || '');
+  if (/^\d{4}-\d{2}-\d{2}/.test(ts)) return ts.slice(0, 10);
+  const iso = Date.parse(snap?.iso || '');
+  if (Number.isFinite(iso)) return dayFromDate(new Date(iso + 3 * 60 * 60 * 1000));
+  return '';
+}
+
+function snapshotMinuteOfDay(snap) {
+  const m = /^\d{4}-\d{2}-\d{2}[ T](\d{2}):(\d{2})/.exec(String(snap?.ts || ''));
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  const iso = Date.parse(snap?.iso || '');
+  if (Number.isFinite(iso)) {
+    const msk = new Date(iso + 3 * 60 * 60 * 1000);
+    return msk.getUTCHours() * 60 + msk.getUTCMinutes();
+  }
+  return 0;
+}
+
+/**
+ * Серия для «Динамики показателей» за произвольный календарный период.
+ * Для одного дня — поведение buildPeriodSeries(..., 'day') (каждый срез точкой).
+ * Для диапазона > 1 дня срезы группируются в интервалы от 10 минут
+ * (шаг зависит от длительности периода), внутри интервала метрики состояния
+ * усредняются, «Завершённые» считаются как прирост за интервал.
+ */
+export function buildRangeSeries(snapshots, rangeStart, rangeEnd, metrics) {
+  const keys = metrics && metrics.length ? metrics : ['new', 'inProgress', 'unanswered', 'answered'];
+  if (!snapshots || !snapshots.length) return [];
+  const days = rangeDaysCount(rangeStart, rangeEnd);
+  if (days <= 1) return buildPeriodSeries(snapshots, 'day', metrics);
+  const step = chartStepMinutesForDays(days);
+  const allKeys = [...new Set([...keys, 'completed', 'inProgress'])];
+  const sorted = [...snapshots]
+    .filter((snap) => {
+      const day = snapshotDayOf(snap);
+      return Boolean(day) && (!rangeStart || day >= rangeStart) && (!rangeEnd || day <= rangeEnd);
+    })
+    .sort((a, b) => String(a?.ts || a?.iso || '').localeCompare(String(b?.ts || b?.iso || '')));
+  if (!sorted.length) return [];
+
+  const buckets = new Map();
+  let prevDay = null;
+  let prevCompleted = 0;
+  for (const snap of sorted) {
+    const day = snapshotDayOf(snap);
+    const minuteOfDay = snapshotMinuteOfDay(snap);
+    const bucketMinute = Math.floor(minuteOfDay / step) * step;
+    const hh = pad2(Math.floor(bucketMinute / 60));
+    const mm = pad2(bucketMinute % 60);
+    const bucketKey = `${day} ${hh}:${mm}`;
+    if (!buckets.has(bucketKey)) {
+      buckets.set(bucketKey, {
+        key: bucketKey,
+        day,
+        bucketMinute,
+        snaps: [],
+        completedDelta: 0,
+      });
+    }
+    const bucket = buckets.get(bucketKey);
+    const curCompleted = Number(snap.totals?.completed) || 0;
+    if (day !== prevDay) {
+      prevDay = day;
+      prevCompleted = 0;
+    }
+    const delta = Math.max(0, curCompleted - prevCompleted);
+    prevCompleted = curCompleted;
+    bucket.completedDelta += delta;
+    bucket.snaps.push(snap);
+  }
+
+  const rows = [...buckets.values()]
+    .sort((a, b) => a.day.localeCompare(b.day) || a.bucketMinute - b.bucketMinute)
+    .map((bucket) => {
+      const timeLabel = step >= 1440 ? '' : bucket.key.slice(-5);
+      const dateShort = `${bucket.day.slice(8, 10)}.${bucket.day.slice(5, 7)}`;
+      const row = {
+        key: bucket.key,
+        label: timeLabel ? `${dateShort} ${timeLabel}` : dateShort,
+        fullLabel: `${bucket.day} ${bucket.key.slice(-5)}`,
+        day: bucket.day,
+        timeLabel,
+        stepMinutes: step,
+        polls: bucket.snaps.length,
+      };
+      for (const m of allKeys) {
+        if (m === 'completed') {
+          row.completed = round1(bucket.completedDelta);
+        } else if (m === 'resumed') {
+          row.resumed = 0;
+        } else {
+          const avg = bucket.snaps.reduce((sum, s) => sum + (Number(s.totals?.[m]) || 0), 0) / bucket.snaps.length;
+          row[m] = round1(avg);
+        }
+      }
+      row.completedTotal = row.completed;
+      row.completedDelta = round1(bucket.completedDelta);
+      row.completedPrev = row.completed;
+      return row;
+    });
+  return rows;
+}

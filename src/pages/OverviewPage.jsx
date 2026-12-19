@@ -19,9 +19,6 @@ import {
   CalendarDays,
   CalendarOff,
   CheckCircle2,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   MessageSquare,
   Stethoscope,
@@ -37,11 +34,10 @@ import { buildPeriodTrend, useViolationSummary } from '../lib/analytics';
 import {
   fmtDate, fmtDateTime, fmtDuration, fmtNum, fmtRange, initials, pct,
 } from '../lib/format';
-import {
-  anchorFromDay, dayFromDate, monthLabelRu, rangeForAnchor,
-} from '../lib/chatFilters';
+import { usePersistentState } from '../lib/persistentState';
 import { averageMpspScopes, buildMpspDetailRows } from '../lib/mpsp';
 import WorkEditor from '../components/WorkEditor';
+import PeriodRangePicker from '../components/PeriodRangePicker';
 import {
   Card,
   CardHeader,
@@ -832,54 +828,11 @@ function deltaVs(prev, cur) {
   return Math.round(((cur - prev) / prev) * 100);
 }
 
-function pad2(n) {
-  return String(n).padStart(2, '0');
-}
-
-function monthOfDay(day) {
-  const text = String(day || '');
-  if (/^\d{4}-\d{2}/.test(text)) return text.slice(0, 7);
-  return new Date().toISOString().slice(0, 7);
-}
-
-function shiftMonth(ym, delta) {
-  const [year, month] = String(ym).split('-').map(Number);
-  const date = new Date(Date.UTC(year, month - 1 + delta, 1));
-  return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}`;
-}
-
-function buildMonthCells(ym) {
-  const [year, month] = String(ym).split('-').map(Number);
-  if (!year || !month) return [];
-  const first = new Date(Date.UTC(year, month - 1, 1));
-  const offset = (first.getUTCDay() + 6) % 7;
-  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const cells = [];
-  for (let i = 0; i < offset; i += 1) cells.push({ key: `e${i}`, empty: true });
-  for (let d = 1; d <= daysInMonth; d += 1) {
-    const day = dayFromDate(new Date(Date.UTC(year, month - 1, d)));
-    cells.push({ key: day, day, num: d });
-  }
-  let tail = 0;
-  while (cells.length % 7 !== 0) {
-    cells.push({ key: `t${tail}`, empty: true });
-    tail += 1;
-  }
-  return cells;
-}
-
 function formatMpspPeriodLabel(startDay, endDay) {
   if (!startDay) return '—';
   const end = endDay || startDay;
   return startDay === end ? fmtDate(startDay) : fmtRange(startDay, end);
 }
-
-const MPSP_COVERAGE_LABELS = {
-  none: 'данных нет',
-  partial: 'данные менее чем за полдня',
-  night_gap: 'нет данных за ночной промежуток 20–24, 0–8',
-  full: 'данные за весь день',
-};
 
 function coverageStatusOf(days, day) {
   const snap = days?.[day];
@@ -890,189 +843,30 @@ function coverageStatusOf(days, day) {
   return 'full';
 }
 
-function MpspPeriodPicker({ days, latestDay, value, onChange }) {
-  const [open, setOpen] = useState(false);
-  const [viewMonth, setViewMonth] = useState(() => monthOfDay(value?.end || value?.start || latestDay));
-  const [draftStart, setDraftStart] = useState(null);
-  const wrapRef = useRef(null);
+const MPSP_STATUS_LABELS = {
+  none: 'данных нет',
+  partial: 'данные менее чем за полдня',
+  night_gap: 'нет данных за ночной промежуток 20–24, 0–8',
+  full: 'данные за весь день',
+};
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const onPointerDown = (event) => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target)) {
-        setOpen(false);
-        setDraftStart(null);
-      }
-    };
-    const onKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        setOpen(false);
-        setDraftStart(null);
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('touchstart', onPointerDown, { passive: true });
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('touchstart', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
+const MPSP_CAL_LEGEND = [
+  { status: 'none', label: 'нет данных' },
+  { status: 'partial', label: 'меньше полдня' },
+  { status: 'night_gap', label: 'нет ночных данных 20–24, 0–8' },
+  { status: 'full', label: 'данные за весь день' },
+];
 
-  const startDay = value?.start || latestDay || null;
-  const endDay = value?.end || startDay;
-  const rangeFrom = startDay && endDay && startDay <= endDay ? startDay : endDay;
-  const rangeTo = startDay && endDay && startDay <= endDay ? endDay : startDay;
-  const label = startDay ? formatMpspPeriodLabel(rangeFrom, rangeTo) : 'Выберите период';
-
-  const toggleOpen = () => {
-    if (!open) {
-      setViewMonth(monthOfDay(rangeTo || latestDay));
-      setDraftStart(null);
-    }
-    setOpen((prev) => !prev);
-  };
-
-  const applyRange = (a, b) => {
-    const start = a <= b ? a : b;
-    const end = a <= b ? b : a;
-    onChange({ start, end });
-  };
-
-  const handleDayClick = (day) => {
-    if (!draftStart) {
-      setDraftStart(day);
-      applyRange(day, day);
-      return;
-    }
-    applyRange(draftStart, day);
-    setDraftStart(null);
-    setOpen(false);
-  };
-
-  const handlePreset = (kind) => {
-    const anchor = rangeTo || latestDay || new Date().toISOString().slice(0, 10);
-    if (kind === 'day') {
-      const target = latestDay || anchor;
-      onChange({ start: target, end: target });
-      setViewMonth(monthOfDay(target));
-    } else {
-      const anchorKey = anchorFromDay(kind, anchor);
-      const range = rangeForAnchor(kind, anchorKey);
-      if (range) {
-        onChange({ start: range.start, end: range.end });
-        setViewMonth(monthOfDay(range.start));
-      }
-    }
-    setDraftStart(null);
-    setOpen(false);
-  };
-
-  const cells = buildMonthCells(viewMonth);
-  return (
-    <div className="mpsp-period-picker" ref={wrapRef}>
-      <span className="select-label">Период</span>
-      <button
-        type="button"
-        className={`mpsp-period-btn ${open ? 'is-open' : ''}`}
-        onClick={toggleOpen}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-      >
-        <CalendarDays size={14} />
-        <span className="mpsp-period-btn-label">{label}</span>
-        <ChevronDown size={14} className="mpsp-period-btn-chevron" />
-      </button>
-
-      {open ? (
-        <div className="mpsp-period-pop" role="dialog" aria-label="Выбор периода МПСП">
-          <div className="mpsp-cal-presets">
-            <button type="button" onClick={() => handlePreset('day')} title="Последний закрытый день">День</button>
-            <button type="button" onClick={() => handlePreset('week')} title="Неделя с выбранным днём (пн–вс)">Неделя</button>
-            <button type="button" onClick={() => handlePreset('month')} title="Месяц выбранного дня">Месяц</button>
-          </div>
-
-          <div className="mpsp-cal-nav">
-            <button
-              type="button"
-              className="mpsp-cal-nav-btn"
-              onClick={() => setViewMonth((m) => shiftMonth(m, -1))}
-              aria-label="Предыдущий месяц"
-            >
-              <ChevronLeft size={15} />
-            </button>
-            <span className="mpsp-cal-month">{monthLabelRu(viewMonth)}</span>
-            <button
-              type="button"
-              className="mpsp-cal-nav-btn"
-              onClick={() => setViewMonth((m) => shiftMonth(m, 1))}
-              aria-label="Следующий месяц"
-            >
-              <ChevronRight size={15} />
-            </button>
-          </div>
-
-          <div className="mpsp-cal-weekdays">
-            {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((weekday) => (
-              <span key={weekday}>{weekday}</span>
-            ))}
-          </div>
-
-          <div className="mpsp-cal-grid">
-            {cells.map((cell) => {
-              if (cell.empty) return <span key={cell.key} className="mpsp-cal-day is-empty" aria-hidden="true" />;
-              const status = coverageStatusOf(days, cell.day);
-              const statusClass = status === 'none'
-                ? 'has-none'
-                : status === 'partial'
-                  ? 'has-partial'
-                  : status === 'night_gap'
-                    ? 'has-night'
-                    : '';
-              const isEdge = cell.day === rangeFrom || cell.day === rangeTo;
-              const isInRange = Boolean(rangeFrom && rangeTo && cell.day > rangeFrom && cell.day < rangeTo);
-              return (
-                <button
-                  key={cell.key}
-                  type="button"
-                  className={`mpsp-cal-day ${statusClass} ${isEdge ? 'is-edge' : ''} ${isInRange ? 'in-range' : ''}`}
-                  onClick={() => handleDayClick(cell.day)}
-                  title={`${fmtDate(cell.day)} — ${MPSP_COVERAGE_LABELS[status]}`}
-                  aria-pressed={Boolean(isEdge || isInRange)}
-                >
-                  <span>{cell.num}</span>
-                  {statusClass ? (
-                    <i className={`mpsp-cal-mark ${statusClass}`} aria-hidden="true" />
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mpsp-cal-legend">
-            <span><i className="mpsp-cal-dot has-none" />нет данных</span>
-            <span><i className="mpsp-cal-dot has-partial" />меньше полдня</span>
-            <span><i className="mpsp-cal-dot has-night" />нет ночных данных 20–24, 0–8</span>
-            <span><i className="mpsp-cal-dot is-full" />данные за весь день</span>
-          </div>
-          <div className="mpsp-cal-hint">
-            Первый клик — начало периода, второй — конец. Дни без снимков МПСП в среднем не учитываются.
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 export default function OverviewPage({ dataset, onNavigate }) {
   const periods = dataset.violations.periods || [];
-  const [periodKey, setPeriodKey] = useState(periods.at(-1)?.key || '');
-  const [groupKey, setGroupKey] = useState('');
-  const [lineKey, setLineKey] = useState(
+  const [periodKey, setPeriodKey] = usePersistentState('overview.periodKey', periods.at(-1)?.key || '');
+  const [groupKey, setGroupKey] = usePersistentState('overview.groupKey', '');
+  const [lineKey, setLineKey] = usePersistentState(
+    'overview.lineKey',
     () => dataset.chats.line?.folder || dataset.chats.line?.key || dataset.chats.lines?.[0]?.folder || 'channel,334073',
   );
-  const [mpspPeriod, setMpspPeriod] = useState(null);
+  const [mpspPeriod, setMpspPeriod] = usePersistentState('overview.mpspPeriod', null);
   const [mpspDetailAll, setMpspDetailAll] = useState(false);
   const [mpspDetailIndicator, setMpspDetailIndicator] = useState(null);
   const [mpspDrill, setMpspDrill] = useState(null);
@@ -1110,10 +904,9 @@ export default function OverviewPage({ dataset, onNavigate }) {
     return { ...p, events, totalEvents: events.length, byCategory, deptStats };
   }), [periods, groupKey, employeeGroupByName]);
 
-  const periodIndex = Math.max(
-    0,
-    scopedPeriods.findIndex((p) => p.key === periodKey),
-  );
+  const persistedPeriodIndex = scopedPeriods.findIndex((p) => p.key === periodKey);
+  const periodIndex = persistedPeriodIndex >= 0 ? persistedPeriodIndex : Math.max(0, scopedPeriods.length - 1);
+  const activePeriodKey = scopedPeriods[periodIndex]?.key || periodKey || '';
   const period = scopedPeriods[periodIndex] || scopedPeriods.at(-1) || null;
   const prevPeriod = periodIndex > 0 ? scopedPeriods[periodIndex - 1] : null;
   const summary = useViolationSummary(period);
@@ -1163,8 +956,13 @@ export default function OverviewPage({ dataset, onNavigate }) {
   }, [dataset.mpsp]);
   const activeMpspGroup = groupKey && mpspGroups.includes(groupKey) ? groupKey : '';
   const mpspScopeLabel = activeMpspGroup || '1л ЭДО';
-  const mpspStartDay = mpspPeriod?.start || mpspLatestDay || null;
-  const mpspEndDay = mpspPeriod?.end || mpspStartDay || null;
+  const persistedMpspPeriod = mpspPeriod
+    && /^\d{4}-\d{2}-\d{2}$/.test(String(mpspPeriod.start || ''))
+    && /^\d{4}-\d{2}-\d{2}$/.test(String(mpspPeriod.end || ''))
+    ? mpspPeriod
+    : null;
+  const mpspStartDay = persistedMpspPeriod?.start || mpspLatestDay || null;
+  const mpspEndDay = persistedMpspPeriod?.end || mpspStartDay || null;
   const [mpspRangeStart, mpspRangeEnd] = mpspStartDay && mpspEndDay && mpspStartDay > mpspEndDay
     ? [mpspEndDay, mpspStartDay]
     : [mpspStartDay, mpspEndDay];
@@ -1250,7 +1048,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
   const mpspKpiMeta = mpspLatestScope?.scope?.kpi || mpspLatestScope?.snap?.kpi || null;
   const mpspKpiUrl = buildKpiMonthUrl(
     mpspKpiMeta?.sourceUrl || dataset.mpsp?.sourceUrl,
-    periodKey || period?.key,
+    activePeriodKey || period?.key,
   );
   const mpspDrillEmployee = mpspDrill
     ? (mpspKpiMeta?.employees || []).find((emp) => (
@@ -1307,7 +1105,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
               <span className="select-label">Период</span>
               <select
                 className="select"
-                value={period.key}
+                value={activePeriodKey}
                 onChange={(e) => setPeriodKey(e.target.value)}
               >
                 {periods.map((p) => (
@@ -1379,8 +1177,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
                   ))}
                 </select>
               </label>
-              <MpspPeriodPicker
-                days={mpspDaysMap}
+              <PeriodRangePicker
                 latestDay={mpspLatestDay}
                 value={mpspRangeStart ? { start: mpspRangeStart, end: mpspRangeEnd } : null}
                 onChange={(next) => {
@@ -1389,6 +1186,11 @@ export default function OverviewPage({ dataset, onNavigate }) {
                   setMpspDetailIndicator(null);
                   setMpspDrill(null);
                 }}
+                statusOf={(day) => coverageStatusOf(mpspDaysMap, day)}
+                statusLabels={MPSP_STATUS_LABELS}
+                legend={MPSP_CAL_LEGEND}
+                hint="Первый клик — начало периода, второй — конец. Дни без снимков МПСП в среднем не учитываются."
+                dialogLabel="Выбор периода МПСП"
               />
             </div>
           }
