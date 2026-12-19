@@ -89,6 +89,32 @@ function kpiToneClass(met) {
   return met ? 'is-good' : 'is-bad';
 }
 
+/**
+ * Уровень FG: good — цель «не менее 90» достигнута (90 включительно);
+ * partial — 80–90, зачёт 50%; bad — ниже 80; null — нет оценки.
+ */
+function fgLevelOf(value, threshold = 90, partialMin = 80) {
+  if (value == null || value === '' || !Number.isFinite(Number(value))) return null;
+  const n = Number(value);
+  if (n >= Number(threshold)) return 'good';
+  if (n >= Number(partialMin)) return 'partial';
+  return 'bad';
+}
+
+function fgToneClass(level) {
+  if (level == null) return 'is-empty';
+  if (level === 'good') return 'is-good';
+  if (level === 'partial') return 'is-warn';
+  return 'is-bad';
+}
+
+function fgLevelLabel(level) {
+  if (level == null) return 'нет оценки';
+  if (level === 'good') return 'цель достигнута';
+  if (level === 'partial') return 'частично 50%';
+  return 'ниже цели';
+}
+
 /** Сотрудник KPI-схемы в зафиксированном снимке МПСП (по ID, затем по ФИО). */
 function findKpiEmployee(kpiSnap, employee) {
   const list = kpiSnap?.kpi?.employees || [];
@@ -178,12 +204,11 @@ function EmployeeCardModal({ dataset, bundle, employee, group, kpiSnap, onClose 
   const kpiInfo = kpiSnap?.kpi || null;
   const kpiIndicators = Array.isArray(kpiEmployee?.indicators) ? kpiEmployee.indicators : [];
   const kpiFgThreshold = Number(kpiInfo?.stats?.fg?.threshold ?? 90);
+  const kpiFgPartialMin = Number(kpiInfo?.stats?.fg?.partialMin ?? 80);
   const kpiCsatThreshold = Number(kpiInfo?.stats?.csat?.threshold ?? 4.5);
   const kpiFgValue = kpiEmployee?.fg;
   const kpiCsatValue = kpiEmployee?.csat;
-  const kpiFgMet = kpiFgValue != null && Number.isFinite(Number(kpiFgValue))
-    ? Number(kpiFgValue) > kpiFgThreshold
-    : null;
+  const kpiFgLevel = fgLevelOf(kpiFgValue, kpiFgThreshold, kpiFgPartialMin);
   const kpiCsatMet = kpiCsatValue != null && Number.isFinite(Number(kpiCsatValue))
     ? Number(kpiCsatValue) > kpiCsatThreshold
     : null;
@@ -376,16 +401,16 @@ function EmployeeCardModal({ dataset, bundle, employee, group, kpiSnap, onClose 
             </div>
 
             <div className="emp-kpi-highlights">
-              <div className={`emp-kpi-highlight ${kpiToneClass(kpiFgMet)}`}>
+              <div className={`emp-kpi-highlight ${fgToneClass(kpiFgLevel)}`}>
                 <div className="emp-kpi-highlight-top">
                   <span className="emp-kpi-highlight-label">FG · оценка качества</span>
-                  <span className={`emp-kpi-status ${kpiToneClass(kpiFgMet)}`}>
-                    {kpiFgMet == null ? 'нет оценки' : kpiFgMet ? 'цель достигнута' : 'ниже цели'}
+                  <span className={`emp-kpi-status ${fgToneClass(kpiFgLevel)}`}>
+                    {fgLevelLabel(kpiFgLevel)}
                   </span>
                 </div>
                 <div className="emp-kpi-highlight-value">{fmtKpiValue(kpiFgValue)}</div>
                 <div className="emp-kpi-highlight-target">
-                  Цель: FG &gt; {fmtKpiValue(kpiFgThreshold)}
+                  Цель: FG ≥ {fmtKpiValue(kpiFgThreshold)} (80–90 — зачёт 50%)
                 </div>
               </div>
 
@@ -517,6 +542,7 @@ export default function EmployeesPage({ dataset }) {
     : (dataset.mpsp?.latestDay || kpiDayOptions[0] || null);
   const kpiSnap = activeKpiDay ? dataset.mpsp?.days?.[activeKpiDay] || null : null;
   const kpiFgThreshold = Number(kpiSnap?.kpi?.stats?.fg?.threshold ?? 90);
+  const kpiFgPartialMin = Number(kpiSnap?.kpi?.stats?.fg?.partialMin ?? 80);
   const kpiCsatThreshold = Number(kpiSnap?.kpi?.stats?.csat?.threshold ?? 4.5);
 
   const branches = useMemo(
@@ -773,9 +799,7 @@ export default function EmployeesPage({ dataset }) {
                     || normName(emp.name) === normName(group.managerResolved || group.manager),
                   );
                   const kpiEmployee = kpiSnap ? findKpiEmployee(kpiSnap, emp) : null;
-                  const kpiFgMet = kpiEmployee?.fg != null && Number.isFinite(Number(kpiEmployee.fg))
-                    ? Number(kpiEmployee.fg) > kpiFgThreshold
-                    : null;
+                  const kpiFgLevel = fgLevelOf(kpiEmployee?.fg, kpiFgThreshold, kpiFgPartialMin);
                   const kpiCsatMet = kpiEmployee?.csat != null && Number.isFinite(Number(kpiEmployee.csat))
                     ? Number(kpiEmployee.csat) > kpiCsatThreshold
                     : null;
@@ -804,9 +828,9 @@ export default function EmployeesPage({ dataset }) {
                         {kpiEmployee ? (
                           <span
                             className="org-person-kpi"
-                            title={`KPI на закрытый день МПСП ${fmtDayLabel(kpiSnap.day)} (зафиксировано ${fmtDateTime(kpiSnap.fixedAt)}): FG ${fmtKpiValue(kpiEmployee.fg)} · CSAT ${fmtKpiValue(kpiEmployee.csat)}`}
+                            title={`KPI на закрытый день МПСП ${fmtDayLabel(kpiSnap.day)} (зафиксировано ${fmtDateTime(kpiSnap.fixedAt)}): FG ${fmtKpiValue(kpiEmployee.fg)} — ${fgLevelLabel(kpiFgLevel)} · CSAT ${fmtKpiValue(kpiEmployee.csat)}`}
                           >
-                            <span className={`org-kpi-chip ${kpiToneClass(kpiFgMet)}`}>
+                            <span className={`org-kpi-chip ${fgToneClass(kpiFgLevel)}`}>
                               <span className="org-kpi-chip-label">FG</span>
                               <b>{fmtKpiValue(kpiEmployee.fg)}</b>
                             </span>

@@ -1,13 +1,23 @@
 /**
- * Агрегация МПСП за период (несколько закрытых дней).
+ * Агрегация МПСП за период (несколько закрытых дней) и детализация по
+ * сотрудникам.
  *
  * Дневные снимки МПСП фиксируются в dataset.mpsp.days. Для выбранного периода
  * берутся только дни, по которым есть снимок и данные по выбранной группе
  * (дни без записей не участвуют в среднем). Среднее считается по дням:
  *   - итог и вклад каждого показателя — среднее дневных значений;
  *   - факт показателя — среднее дневных фактических процентов;
- *   - детализация по сотрудникам — средний дневной вклад/недобор.
+ *   - детализация по сотрудникам — средний дневной вклад/недобор FG и CSAT
+ *     и значения всех показателей МПСП по каждому сотруднику.
+ *
+ * FG: цель «не менее 90» (90 включительно) — 100%; 80 <= FG < 90 — 50%;
+ * FG < 80 — 0%. CSAT: порог > 4,5.
  */
+
+const DEFAULT_FG_THRESHOLD = 90;
+const DEFAULT_FG_PARTIAL_MIN = 80;
+const DEFAULT_FG_PARTIAL_CREDIT = 0.5;
+const DEFAULT_CSAT_THRESHOLD = 4.5;
 
 function round1(n) {
   return Math.round((Number(n) || 0) * 10) / 10;
@@ -21,6 +31,39 @@ function validNumber(value) {
   if (value == null || value === '') return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
+}
+
+function average(values) {
+  const list = (values || []).filter((v) => validNumber(v) != null).map(Number);
+  if (!list.length) return null;
+  return list.reduce((sum, v) => sum + v, 0) / list.length;
+}
+
+function fmtPct(value) {
+  if (value == null || !Number.isFinite(Number(value))) return '—';
+  return round1(value).toFixed(1).replace('.', ',');
+}
+
+function fmtScore(value) {
+  if (value == null || !Number.isFinite(Number(value))) return '—';
+  const rounded = round1(value);
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace('.', ',');
+}
+
+/** Коэффициент FG: >= 90 → 1, 80–90 → 0,5, < 80 → 0 (нет оценки → null). */
+export function fgCoefficient(value, threshold = DEFAULT_FG_THRESHOLD, partialMin = DEFAULT_FG_PARTIAL_MIN) {
+  const n = validNumber(value);
+  if (n == null) return null;
+  if (n >= threshold) return 1;
+  if (n >= partialMin) return DEFAULT_FG_PARTIAL_CREDIT;
+  return 0;
+}
+
+export function fgStatusOf(value, threshold = DEFAULT_FG_THRESHOLD, partialMin = DEFAULT_FG_PARTIAL_MIN) {
+  const coeff = fgCoefficient(value, threshold, partialMin);
+  if (coeff == null) return null;
+  if (coeff >= 1) return 'met';
+  return coeff > 0 ? 'partial' : 'below';
 }
 
 /** Средний МПСП по массиву дневных срезов [{ day, snap, scope }]. */
@@ -53,7 +96,11 @@ export function averageMpspScopes(dayScopes = []) {
       : null;
     const countAvg = defs.reduce((sum, ind) => sum + (Number(ind.count) || 0), 0) / defs.length;
     const metAvg = defs.reduce((sum, ind) => sum + (Number(ind.met) || 0), 0) / defs.length;
+    const partialAvg = defs.reduce((sum, ind) => sum + (Number(ind.partial) || 0), 0) / defs.length;
+    const belowAvg = defs.reduce((sum, ind) => sum + (Number(ind.below) || 0), 0) / defs.length;
 
+    const partialRounded = Math.round(partialAvg);
+    const belowRounded = Math.round(belowAvg);
     let detailLabel = base.detailLabel;
     if (daysCount > 1) {
       const prefix = `среднее за ${daysCount} дн. · `;
@@ -71,8 +118,11 @@ export function averageMpspScopes(dayScopes = []) {
           detailLabel = `${prefix}${metRounded} из ${countRounded} поступивших уникальных чатов`;
           break;
         case 'fg':
+          detailLabel = `${prefix}${metRounded} из ${countRounded} сотрудников с FG ≥ ${base.threshold ?? DEFAULT_FG_THRESHOLD}`
+            + (partialRounded ? `, ещё ${partialRounded} с FG ${base.partialMin ?? DEFAULT_FG_PARTIAL_MIN}–${base.threshold ?? DEFAULT_FG_THRESHOLD} (50%)` : '');
+          break;
         case 'csat':
-          detailLabel = `${prefix}${metRounded} из ${countRounded} сотрудников с ${base.key === 'fg' ? 'FG > 90' : 'CSAT > 4,5'}`;
+          detailLabel = `${prefix}${metRounded} из ${countRounded} сотрудников с CSAT > 4,5`;
           break;
         default:
           detailLabel = `среднее за ${daysCount} дн.`;
@@ -92,6 +142,10 @@ export function averageMpspScopes(dayScopes = []) {
       earned: round1(earnedExactRaw),
       count: daysCount === 1 ? defs[0].count : Math.round(countAvg),
       met: daysCount === 1 ? defs[0].met : Math.round(metAvg),
+      ...(base.key === 'fg' ? {
+        partial: daysCount === 1 ? (defs[0].partial ?? 0) : partialRounded,
+        below: daysCount === 1 ? (defs[0].below ?? 0) : belowRounded,
+      } : {}),
       averagedDays: daysCount,
       weight,
     };
@@ -113,89 +167,265 @@ export function averageMpspScopes(dayScopes = []) {
   };
 }
 
+function emptyIndicatorCell(def, kind) {
+  return {
+    key: def.key,
+    title: def.title,
+    weight: def.weight,
+    targetLabel: def.targetLabel,
+    valueText: '—',
+    detailLabel: 'нет данных',
+    actualPct: null,
+    achievementPct: null,
+    tone: 'empty',
+    problem: false,
+    clickable: false,
+    kind,
+  };
+}
+
 /**
- * Детализация по сотрудникам за период: средний дневной вклад/недобор по FG и
- * CSAT, средние значения оценок. Для одного дня результат совпадает с прежним
- * расчётом по снимку.
+ * Строит строки детализации по сотрудникам за период:
+ *   - все показатели МПСП (чатовые — по таймингам сотрудника, FG и CSAT — из KPI);
+ *   - средний дневной вклад/недобор FG и CSAT в итог МПСП;
+ *   - FG с частичным зачётом 80–90 (50%) и признак проблемности для FG/CSAT,
+ *     по которому UI открывает перечень проблемных аудитов/чатов.
  */
 export function buildMpspDetailRows(dayScopes = []) {
   const scopes = (dayScopes || []).filter((item) => (
     item && item.scope && Array.isArray(item.scope.indicators)
   ));
   const totalDays = scopes.length;
+  const emptyThresholds = {
+    fg: DEFAULT_FG_THRESHOLD,
+    fgPartialMin: DEFAULT_FG_PARTIAL_MIN,
+    csat: DEFAULT_CSAT_THRESHOLD,
+  };
   if (!totalDays) {
     return {
       rows: [], negativeRows: [], totalLoss: 0,
-      thresholds: { fg: 90, csat: 4.5 }, daysCount: 0,
+      thresholds: emptyThresholds, indicatorDefs: [], daysCount: 0,
     };
   }
 
-  let fgThreshold = 90;
-  let csatThreshold = 4.5;
+  let fgThreshold = DEFAULT_FG_THRESHOLD;
+  let fgPartialMin = DEFAULT_FG_PARTIAL_MIN;
+  let csatThreshold = DEFAULT_CSAT_THRESHOLD;
   const byEmployee = new Map();
+  let indicatorDefs = [];
 
   for (const { scope } of scopes) {
     const indicators = scope.indicators || [];
+    if (!indicatorDefs.length) {
+      indicatorDefs = indicators.map((ind) => ({
+        key: ind.key,
+        title: ind.title,
+        weight: ind.weight,
+        targetLabel: ind.targetLabel,
+        scoring: ind.scoring || null,
+      }));
+    }
     const fgInd = indicators.find((ind) => ind.key === 'fg') || null;
     const csatInd = indicators.find((ind) => ind.key === 'csat') || null;
     const fgWeight = Number(fgInd?.weight) || 0;
     const csatWeight = Number(csatInd?.weight) || 0;
     const fgCount = Number(fgInd?.count) || 0;
     const csatCount = Number(csatInd?.count) || 0;
-    fgThreshold = Number(scope.kpi?.stats?.fg?.threshold ?? fgThreshold);
-    csatThreshold = Number(scope.kpi?.stats?.csat?.threshold ?? csatThreshold);
+    fgThreshold = Number(scope.kpi?.stats?.fg?.threshold ?? fgInd?.threshold ?? fgThreshold);
+    fgPartialMin = Number(scope.kpi?.stats?.fg?.partialMin ?? fgInd?.partialMin ?? fgPartialMin);
+    csatThreshold = Number(scope.kpi?.stats?.csat?.threshold ?? csatInd?.threshold ?? csatThreshold);
 
-    for (const emp of scope.kpi?.employees || []) {
+    // Сотрудники с данными KPI за день; для снимков v4 — scope.employees,
+    // для старых/неполных данных — fallback на KPI-сотрудников скоупа.
+    const scopeEmployees = Array.isArray(scope.employees) && scope.employees.length
+      ? scope.employees
+      : (scope.kpi?.employees || []).map((emp) => ({
+        id: emp.id,
+        name: emp.name,
+        groupName: emp.groupName || null,
+        fg: emp.fg,
+        csat: emp.csat,
+        chat: null,
+      }));
+
+    for (const emp of scopeEmployees) {
+      const fg = validNumber(emp.fg);
+      const csat = validNumber(emp.csat);
+
       const key = emp.id != null ? `id:${emp.id}` : `name:${emp.name}`;
       let entry = byEmployee.get(key);
       if (!entry) {
         entry = {
           id: emp.id,
           name: emp.name,
+          groupName: emp.groupName || null,
           fgValues: [],
           csatValues: [],
           lossSum: 0,
           earnedSum: 0,
           daysWithScores: 0,
+          perIndicator: new Map(),
         };
         byEmployee.set(key, entry);
       }
-      const fg = validNumber(emp.fg);
-      const csat = validNumber(emp.csat);
+      if (!entry.groupName && emp.groupName) entry.groupName = emp.groupName;
       if (fg != null) entry.fgValues.push(fg);
       if (csat != null) entry.csatValues.push(csat);
 
-      const fgMet = fg == null ? null : fg > fgThreshold;
-      const csatMet = csat == null ? null : csat > csatThreshold;
-      const fgEarned = fgMet && fgCount > 0 ? fgWeight / fgCount : 0;
-      const fgPotential = fg != null && fgCount > 0 ? fgWeight / fgCount : 0;
-      const csatEarned = csatMet && csatCount > 0 ? csatWeight / csatCount : 0;
-      const csatPotential = csat != null && csatCount > 0 ? csatWeight / csatCount : 0;
+      // Чатовые показатели сотрудника за день: count/met по каждому ключу.
+      for (const def of indicators) {
+        if (def.key === 'fg' || def.key === 'csat') continue;
+        const metric = emp.chat?.metrics?.[def.key];
+        const count = Number(metric?.count) || 0;
+        const met = Number(metric?.met) || 0;
+        if (count <= 0) continue;
+        const actual = Math.max(0, Math.min(1, met / count));
+        let achievement = actual;
+        if (def.scoring === 'target_ratio') {
+          const targetRatio = (Number(def.targetPct) || 5) / 100;
+          achievement = actual <= targetRatio ? 1 : Math.min(1, targetRatio / Math.max(actual, 1e-9));
+        }
+        let cell = entry.perIndicator.get(def.key);
+        if (!cell) {
+          cell = { counts: [], mets: [], actuals: [], achievements: [], values: [] };
+          entry.perIndicator.set(def.key, cell);
+        }
+        cell.counts.push(Number(metric?.count) || 0);
+        cell.mets.push(met);
+        cell.actuals.push(actual * 100);
+        cell.achievements.push(achievement);
+      }
 
+      // FG и CSAT за день.
+      const fgCell = entry.perIndicator.get('fg');
+      if (fg != null) {
+        const coeff = fgCoefficient(fg, fgThreshold, fgPartialMin);
+        const cell = fgCell || { counts: [], mets: [], actuals: [], achievements: [], values: [] };
+        cell.values.push(fg);
+        cell.achievements.push(coeff);
+        if (!fgCell) entry.perIndicator.set('fg', cell);
+      }
+      const csatCell = entry.perIndicator.get('csat');
+      if (csat != null) {
+        const coeff = csat > csatThreshold ? 1 : 0;
+        const cell = csatCell || { counts: [], mets: [], actuals: [], achievements: [], values: [] };
+        cell.values.push(csat);
+        cell.achievements.push(coeff);
+        if (!csatCell) entry.perIndicator.set('csat', cell);
+      }
+
+      const csatMetDay = csat != null && csat > csatThreshold;
+      const fgCoeffDay = fg == null ? 0 : fgCoefficient(fg, fgThreshold, fgPartialMin);
+      const fgEarned = fgCount > 0 ? (fgWeight / fgCount) * fgCoeffDay : 0;
+      const fgPotential = fg != null && fgCount > 0 ? fgWeight / fgCount : 0;
+      const csatEarned = csatMetDay && csatCount > 0 ? csatWeight / csatCount : 0;
+      const csatPotential = csat != null && csatCount > 0 ? csatWeight / csatCount : 0;
       entry.lossSum += Math.max(0, (fgPotential - fgEarned) + (csatPotential - csatEarned));
       entry.earnedSum += fgEarned + csatEarned;
       if (fg != null || csat != null) entry.daysWithScores += 1;
     }
   }
 
-  const avg = (list) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : null);
   const rows = [...byEmployee.values()]
     .map((entry) => {
-      const fg = avg(entry.fgValues);
-      const csat = avg(entry.csatValues);
+      const fg = average(entry.fgValues);
+      const csat = average(entry.csatValues);
+      const fgStatus = fgStatusOf(fg, fgThreshold, fgPartialMin);
       const loss = entry.lossSum / totalDays;
       const earned = entry.earnedSum / totalDays;
+      const fgProblem = fg != null && fg < fgThreshold;
+      const csatProblem = csat != null && csat <= csatThreshold;
+
+      const indicators = indicatorDefs.map((def) => {
+        const kind = def.key === 'fg' || def.key === 'csat' ? def.key : null;
+        const cell = entry.perIndicator.get(def.key);
+        if (!cell || !cell.achievements.length) return emptyIndicatorCell(def, kind);
+
+        const achievementAvg = average(cell.achievements) ?? 0;
+        const achievementPct = round2(achievementAvg * 100);
+
+        if (def.key === 'fg') {
+          const valueRaw = average(cell.values);
+          const status = fgStatusOf(valueRaw, fgThreshold, fgPartialMin);
+          const tone = status === 'met' ? 'good' : status === 'partial' ? 'warn' : 'bad';
+          const partialNote = status === 'partial' ? ' · 80–90 — зачёт 50%' : '';
+          return {
+            key: def.key,
+            title: def.title,
+            weight: def.weight,
+            targetLabel: def.targetLabel,
+            valueRaw,
+            valueText: fmtScore(valueRaw),
+            detailLabel: `цель ≥ ${fgThreshold}${partialNote}`,
+            actualPct: valueRaw,
+            achievementPct,
+            tone,
+            problem: fgProblem,
+            clickable: fgProblem,
+            kind,
+          };
+        }
+
+        if (def.key === 'csat') {
+          const valueRaw = average(cell.values);
+          const met = valueRaw != null && valueRaw > csatThreshold;
+          return {
+            key: def.key,
+            title: def.title,
+            weight: def.weight,
+            targetLabel: def.targetLabel,
+            valueRaw,
+            valueText: fmtScore(valueRaw),
+            detailLabel: `цель > ${fmtScore(csatThreshold)}`,
+            actualPct: valueRaw,
+            achievementPct,
+            tone: met ? 'good' : 'bad',
+            problem: csatProblem,
+            clickable: csatProblem,
+            kind,
+          };
+        }
+
+        const countAvg = average(cell.counts) ?? 0;
+        const metAvg = average(cell.mets) ?? 0;
+        const actualAvg = average(cell.actuals) ?? 0;
+        const tone = achievementAvg >= 0.999 ? 'good' : achievementAvg > 0 ? 'warn' : 'bad';
+        const detailLabel = def.scoring === 'target_ratio'
+          ? `${Math.round(metAvg)} из ${Math.round(countAvg)} поступивших уникальных чатов`
+          : `${Math.round(metAvg)} из ${Math.round(countAvg)} сессий ${def.targetLabel}`;
+        return {
+          key: def.key,
+          title: def.title,
+          weight: def.weight,
+          targetLabel: def.targetLabel,
+          valueRaw: round2(actualAvg),
+          valueText: `${fmtPct(actualAvg)}%`,
+          detailLabel,
+          actualPct: round2(actualAvg),
+          achievementPct,
+          tone,
+          problem: achievementAvg < 0.999,
+          clickable: false,
+          kind: null,
+        };
+      });
+
       return {
         id: entry.id,
         name: entry.name,
+        groupName: entry.groupName,
         fg,
         csat,
-        fgMet: fg == null ? null : fg > fgThreshold,
+        fgStatus,
+        fgMet: fg == null ? null : fgStatus === 'met',
+        fgProblem,
         csatMet: csat == null ? null : csat > csatThreshold,
+        csatProblem,
         loss,
         earned,
         hasScores: entry.fgValues.length > 0 || entry.csatValues.length > 0,
         daysWithScores: entry.daysWithScores,
+        indicators,
       };
     })
     .sort((a, b) => (
@@ -210,7 +440,8 @@ export function buildMpspDetailRows(dayScopes = []) {
     rows,
     negativeRows,
     totalLoss,
-    thresholds: { fg: fgThreshold, csat: csatThreshold },
+    thresholds: { fg: fgThreshold, fgPartialMin, csat: csatThreshold },
+    indicatorDefs,
     daysCount: totalDays,
   };
 }

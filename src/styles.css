@@ -7891,3 +7891,379 @@ h1, h2, h3, p {
     max-width: none;
   }
 }
+
+/* ---------------- МПСП: FG частичный зачёт, чипы показателей и drill-down ---------------- */
+
+.org-kpi-chip.is-warn {
+  color: #fcd34d;
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.26);
+}
+
+.emp-kpi-status.is-warn {
+  color: #fcd34d;
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.26);
+}
+
+.emp-kpi-highlight.is-warn {
+  border-color: rgba(251, 191, 36, 0.28);
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.1), rgba(8, 14, 30, 0.42));
+}
+
+.mpsp-detail-list {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-height: 520px;
+  align-items: start;
+}
+
+.mpsp-detail-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.mpsp-detail-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mpsp-detail-row-head .mpsp-detail-name {
+  flex: 1;
+}
+
+.mpsp-detail-indicators {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mpsp-detail-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: rgba(148, 163, 184, 0.06);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.mpsp-detail-chip-title {
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  opacity: 0.78;
+}
+
+.mpsp-detail-chip b {
+  font-size: 11px;
+  font-weight: 700;
+  color: inherit;
+}
+
+.mpsp-detail-chip.is-good {
+  color: #86efac;
+  background: rgba(52, 211, 153, 0.11);
+  border-color: rgba(52, 211, 153, 0.2);
+}
+
+.mpsp-detail-chip.is-warn {
+  color: #fcd34d;
+  background: rgba(251, 191, 36, 0.11);
+  border-color: rgba(251, 191, 36, 0.24);
+}
+
+.mpsp-detail-chip.is-bad {
+  color: #fda4af;
+  background: rgba(251, 113, 133, 0.11);
+  border-color: rgba(251, 113, 133, 0.24);
+}
+
+.mpsp-detail-chip.is-empty {
+  color: var(--muted-2);
+  background: rgba(148, 163, 184, 0.05);
+  border-color: rgba(148, 163, 184, 0.1);
+}
+
+.mpsp-detail-chip.is-clickable {
+  cursor: pointer;
+  transition: filter 0.15s, box-shadow 0.15s;
+}
+
+.mpsp-detail-chip.is-clickable:hover {
+  filter: brightness(1.18);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.mpsp-detail-chip.is-clickable:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
+}
+
+.mpsp-detail-chip.is-clickable svg {
+  align-self: center;
+  opacity: 0.85;
+}
+
+/* Модальное окно проблемных аудитов FG / чатов CSAT */
+
+.mpsp-drill-modal {
+  width: min(740px, calc(100vw - 28px));
+  max-height: 86vh;
+  padding: 18px 20px 16px;
+}
+
+.mpsp-drill-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.mpsp-drill-head-text {
+  min-width: 0;
+}
+
+.mpsp-drill-eyebrow {
+  margin-bottom: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #5eead4;
+}
+
+.mpsp-drill-head h3 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 720;
+  letter-spacing: -0.01em;
+  color: #f4f7ff;
+}
+
+.mpsp-drill-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.mpsp-drill-sub span + span::before {
+  content: '·';
+  margin-right: 10px;
+  color: var(--muted-2);
+}
+
+.mpsp-drill-close {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.06);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.mpsp-drill-close:hover {
+  color: #fff;
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.mpsp-drill-caption {
+  margin: 2px 0 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.mpsp-drill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.mpsp-drill-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  background: rgba(148, 163, 184, 0.045);
+}
+
+.mpsp-drill-item-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.mpsp-drill-score {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  height: 34px;
+  padding: 0 7px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  font-size: 15px;
+  font-weight: 760;
+  font-variant-numeric: tabular-nums;
+}
+
+.mpsp-drill-score.is-warn {
+  color: #fcd34d;
+  background: rgba(251, 191, 36, 0.13);
+  border: 1px solid rgba(251, 191, 36, 0.26);
+}
+
+.mpsp-drill-score.is-bad {
+  color: #fda4af;
+  background: rgba(251, 113, 133, 0.13);
+  border: 1px solid rgba(251, 113, 133, 0.26);
+}
+
+.mpsp-drill-item-text {
+  min-width: 0;
+}
+
+.mpsp-drill-item-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: #eef2fd;
+}
+
+.mpsp-drill-item-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.mpsp-drill-item-sub span + span::before {
+  content: '·';
+  margin-right: 8px;
+  color: var(--muted-2);
+}
+
+.mpsp-drill-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mpsp-drill-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(124, 140, 255, 0.28);
+  background: rgba(124, 140, 255, 0.1);
+  color: #c7d2fe;
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.mpsp-drill-links a:hover {
+  background: rgba(124, 140, 255, 0.2);
+  color: #fff;
+}
+
+.mpsp-drill-no-link {
+  font-size: 11px;
+  color: var(--muted-2);
+}
+
+.mpsp-drill-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.mpsp-drill-summary-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.mpsp-drill-summary-item b {
+  font-size: 12px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.mpsp-drill-summary-item.is-good {
+  color: #86efac;
+  background: rgba(52, 211, 153, 0.1);
+  border-color: rgba(52, 211, 153, 0.2);
+}
+
+.mpsp-drill-summary-item.is-bad {
+  color: #fda4af;
+  background: rgba(251, 113, 133, 0.1);
+  border-color: rgba(251, 113, 133, 0.22);
+}
+
+.mpsp-drill-note {
+  margin: 10px 0 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--muted-2);
+}
+
+@media (max-width: 720px) {
+  .mpsp-detail-list {
+    grid-template-columns: 1fr;
+    max-height: 460px;
+  }
+
+  .mpsp-detail-row {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mpsp-detail-name {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
