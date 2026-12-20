@@ -2342,18 +2342,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
 
   const periodControls = (
     <div className="period-controls">
-      {cs.available && backgroundEnabled ? (
-        <button
-          type="button"
-          className="btn-ghost"
-          onClick={() => cs.onRefresh?.()}
-          disabled={syncRunning || !cs.onRefresh}
-          title="Внеочередной опрос виджетов Saby"
-        >
-          <RefreshCw size={14} className={syncRunning ? 'spin' : ''} />
-          {syncRunning ? 'Опрос…' : 'Опросить сейчас'}
-        </button>
-      ) : null}
       <button
         type="button"
         className="period-file-btn"
@@ -3391,13 +3379,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
         )}
       </Card>
 
-      <div className="section-heading">
-        <h3 className="card-title">Время обработки чатов</h3>
-        <span className="muted">
-          {rangeLabel}
-          {scopeFilterActive ? ` · ${scopeFilterLabel}` : ''}
-        </span>
-      </div>
       <div className="stats-grid stats-grid-3">
         <StatCard
           label="Время реакции"
