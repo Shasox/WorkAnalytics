@@ -94,6 +94,20 @@ const TIMING_TARGET_LABELS = {
   solution: '20 мин',
 };
 
+// Статусы-события из handoffs (бейджи в «Статусе» обеих детализаций).
+// В «Детализации чатов» фильтр идёт по событиям чата, в «Детализации по
+// времени» — по фактически показанному бейджу сегмента.
+const HANDOFF_STATUS_OPTIONS = [
+  { value: 'handoff_transfer', label: 'Передача' },
+  { value: 'handoff_transfer_in', label: 'Принял передачу' },
+  { value: 'handoff_return', label: 'Возврат в очередь' },
+  { value: 'handoff_retake', label: 'Перехват из очереди' },
+  { value: 'handoff_retake_same', label: 'Забрал обратно' },
+];
+const HANDOFF_STATUS_LABELS = Object.fromEntries(
+  HANDOFF_STATUS_OPTIONS.map((option) => [option.value, option.label]),
+);
+
 const TIME_STATUS_OPTIONS = [
   { value: '', label: 'Все статусы' },
   { value: 'closed', label: 'Завершено' },
@@ -102,6 +116,7 @@ const TIME_STATUS_OPTIONS = [
   { value: 'answered', label: 'Отвеченные' },
   { value: 'unanswered', label: 'Неотвеченные' },
   { value: 'new', label: 'Новые' },
+  ...HANDOFF_STATUS_OPTIONS,
 ];
 
 const TIME_YES_NO_REACTION = [
@@ -127,6 +142,15 @@ const DETAIL_STATUSES = [
   { key: 'unanswered', label: 'Неотвеченные', tone: 'red' },
   { key: 'answered', label: 'Отвеченные', tone: 'green' },
   { key: 'new', label: 'Новые (очередь)', tone: 'blue' },
+  ...HANDOFF_STATUS_OPTIONS.map((option) => ({
+    key: option.value,
+    label: option.label,
+    tone: option.value === 'handoff_return'
+      ? 'amber'
+      : option.value === 'handoff_transfer' || option.value === 'handoff_transfer_in'
+        ? 'violet'
+        : 'blue',
+  })),
   { key: 'all', label: 'Все статусы', tone: 'neutral' },
 ];
 
@@ -2053,6 +2077,25 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     return `медиана ${fmtDuration(metric.median)}`;
   };
 
+  // События «Передач и возобновлений» по чатам для бейджей в «Статусе»
+  // «Детализации по времени» и «Детализации чатов». Возобновление в этих
+  // таблицах уже показывается отдельным бейджем «Возобновлён», поэтому
+  // resume сюда не включаем.
+  const handoffsByChat = useMemo(() => {
+    const map = new Map();
+    for (const h of scopedHandoffs) {
+      if (!h || !h.kind || h.kind === 'resume') continue;
+      const key = String(h.chatId || '');
+      if (!key) continue;
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(h);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+    }
+    return map;
+  }, [scopedHandoffs]);
+
   const timeFiltered = useMemo(() => {
     const matches = (value, mode, limit) => {
       if (!mode) return true;
@@ -2069,6 +2112,10 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       if (timeStatusFilter) {
         if (timeStatusFilter === 'resumed') {
           if (!t.resumed) return false;
+        } else if (HANDOFF_STATUS_LABELS[timeStatusFilter]) {
+          const badges = handoffBadgesForTiming(t, handoffsByChat.get(String(t.id)) || []);
+          const expectedLabel = HANDOFF_STATUS_LABELS[timeStatusFilter];
+          if (!badges.some((badge) => badge.label === expectedLabel)) return false;
         } else if (String(t.status || '') !== timeStatusFilter) {
           return false;
         }
@@ -2085,7 +2132,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       }
       return true;
     });
-  }, [scopedTimings, timeFilters, timeStatusFilter, timeEmployeeFilter, timeChatQuery]);
+  }, [scopedTimings, timeFilters, timeStatusFilter, timeEmployeeFilter, timeChatQuery, handoffsByChat]);
   const timeFilteredVisible = useMemo(
     () => timeFiltered.slice(0, timeVisibleLimit),
     [timeFiltered, timeVisibleLimit],
@@ -2222,25 +2269,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   }, [operatorDay]);
 
   const topOperators = topMode === 'workload' ? topWorkloadOperators : topCompletedOperators;
-
-  // События «Передач и возобновлений» по чатам для бейджей в «Статусе»
-  // «Детализации по времени» и «Детализации чатов». Возобновление в этих
-  // таблицах уже показывается отдельным бейджем «Возобновлён», поэтому
-  // resume сюда не включаем.
-  const handoffsByChat = useMemo(() => {
-    const map = new Map();
-    for (const h of scopedHandoffs) {
-      if (!h || !h.kind || h.kind === 'resume') continue;
-      const key = String(h.chatId || '');
-      if (!key) continue;
-      if (!map.has(key)) map.set(key, []);
-      map.get(key).push(h);
-    }
-    for (const list of map.values()) {
-      list.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
-    }
-    return map;
-  }, [scopedHandoffs]);
 
   // Детализация чатов: собираем чаты из последнего среза выбранного периода
   // (активные из chatDetails, очередь из queueChats, завершённые из closedChats).
@@ -2480,6 +2508,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     const uuidQuery = parseUuidFromQuery(detailChatQuery);
     const list = detailItemsAll.filter((item) => {
       let statusMatches = true;
+      const events = handoffsByChat.get(String(item.id)) || [];
       switch (detailStatus) {
         case 'all': statusMatches = true; break;
         case 'new': statusMatches = item.status === 'new'; break;
@@ -2488,6 +2517,21 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
         case 'answered': statusMatches = item.status === 'answered'; break;
         case 'closed': statusMatches = item.status === 'closed'; break;
         case 'resumed': statusMatches = Boolean(item.hasResume); break;
+        case 'handoff_return':
+          statusMatches = events.some((h) => h.kind === 'return');
+          break;
+        case 'handoff_retake':
+          statusMatches = events.some((h) => h.kind === 'retake' && !h.sameOperator);
+          break;
+        case 'handoff_retake_same':
+          statusMatches = events.some((h) => h.kind === 'retake' && Boolean(h.sameOperator));
+          break;
+        case 'handoff_transfer':
+          statusMatches = events.some((h) => h.kind === 'transfer');
+          break;
+        case 'handoff_transfer_in':
+          statusMatches = events.some((h) => h.kind === 'transfer' && Boolean(h.to));
+          break;
         default: statusMatches = true;
       }
       if (!statusMatches) return false;
@@ -2498,7 +2542,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       return uuid.includes(rawQuery) || id.includes(rawQuery);
     });
     return list.sort((a, b) => String(b.time || '').localeCompare(String(a.time || '')));
-  }, [detailItemsAll, detailStatus, detailChatQuery]);
+  }, [detailItemsAll, detailStatus, detailChatQuery, handoffsByChat]);
   const detailItemsVisible = useMemo(
     () => detailItems.slice(0, detailVisibleLimit),
     [detailItems, detailVisibleLimit],
