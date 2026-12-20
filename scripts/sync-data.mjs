@@ -32,6 +32,7 @@ import { loadShiftCache, mskStamp } from './shifts.mjs';
 import { buildMpspData } from './mpsp.mjs';
 import { SCHEDULE_THRESHOLDS } from './schedule-violations.mjs';
 import { assignedToQueueAtOf, loadChatArrivals } from './chat-arrivals.mjs';
+import { applyChatStatusOverridesToSnapshot, readChatStatusOverrides } from './chat-status-overrides.mjs';
 import { syncDatasetAnomalyLogs } from './data-anomalies.mjs';
 
 const DESKTOP = path.resolve(ROOT, '..');
@@ -1007,6 +1008,7 @@ function loadChats() {
     // чтобы исторические живые дни не оставались без списка чатов.
     const lastIndexByDay = new Map();
     lineLiveSnaps.forEach((snap, i) => { lastIndexByDay.set(snap.day, i); });
+    const statusOverrides = readChatStatusOverrides();
     const liveForDataset = lineLiveSnaps.map((snap, i) => {
       // Загруженные печатные формы «Список чатов» храним целиком (с closedChats),
       // чтобы историческая детализация выбранного дня показывала импортированные чаты.
@@ -1014,7 +1016,9 @@ function loadChats() {
       const keepChatIds = i >= tailStart;
       const isLatest = i === lineLiveSnaps.length - 1;
       const isDayLast = lastIndexByDay.get(snap.day) === i;
-      if (isLatest || isDayLast) return snap;
+      if (isLatest || isDayLast) {
+        return applyChatStatusOverridesToSnapshot(snap, lineCfg.folder, statusOverrides);
+      }
       // ID активных чатов храним у последних 288 срезов, а реестр завершённых
       // чатов (с клиентами и временем закрытия) — у самого свежего среза и
       // последнего среза каждого дня, чтобы не раздувать dataset.json.

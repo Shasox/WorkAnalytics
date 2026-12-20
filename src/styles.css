@@ -515,7 +515,7 @@ h1, h2, h3, p {
 }
 
 .grid-2-1 {
-  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 2.55fr) minmax(0, 1fr);
 }
 
 .stats-grid {
@@ -2540,6 +2540,31 @@ h1, h2, h3, p {
 
 .select-wrap-compact .select-label {
   font-size: 9.5px;
+}
+
+/* Компактные фильтры «Группа»/«Сотрудник» в «Чатах» */
+.scope-group-select .select {
+  width: 148px;
+  min-width: 0;
+  max-width: 148px;
+  padding: 7px 24px 7px 9px;
+  font-size: 11.5px;
+}
+
+.scope-employee-select {
+  width: 134px;
+  min-width: 0;
+}
+
+.scope-employee-select .combobox {
+  width: 100%;
+  min-width: 0;
+}
+
+.scope-employee-select .combobox-input {
+  width: 100%;
+  padding: 7px 8px 7px 9px;
+  font-size: 11.5px;
 }
 
 .detail-filters {
@@ -6434,27 +6459,49 @@ h1, h2, h3, p {
   -webkit-user-select: none;
 }
 
+.dynamics-filters {
+  align-items: flex-end;
+  gap: 8px;
+}
+
 .dynamics-chip-row {
+  display: flex;
   align-items: center;
-  row-gap: 8px;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  gap: 8px 4px;
+  min-width: 0;
+}
+
+.dynamics-chip-row .metric-chip {
+  padding: 4px 6px;
+  gap: 4px;
+  font-size: 10.5px;
+  flex-shrink: 0;
+}
+
+.dynamics-chip-row .metric-chip-dot {
+  width: 6px;
+  height: 6px;
 }
 
 .dynamics-chip-controls {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 4px;
   margin-left: auto;
+  flex-shrink: 0;
 }
 
 .chart-time-filter {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 6px 0 7px;
-  border-radius: 10px;
+  gap: 3px;
+  height: 26px;
+  padding: 0 4px 0 5px;
+  border-radius: 9px;
   border: 1px solid var(--border);
   background: rgba(12, 19, 39, 0.72);
   color: var(--muted);
@@ -6475,8 +6522,8 @@ h1, h2, h3, p {
 .chart-time-filter-label {
   display: inline-grid;
   place-items: center;
-  width: 18px;
-  height: 22px;
+  width: 16px;
+  height: 20px;
   color: #8ea0ff;
   cursor: help;
   flex-shrink: 0;
@@ -6494,26 +6541,26 @@ h1, h2, h3, p {
 .chart-time-pair {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
 }
 
 .chart-time-cap {
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 600;
   line-height: 1;
   color: var(--muted-2);
 }
 
 .chart-time-input {
-  width: 60px;
-  height: 22px;
-  padding: 0 2px 0 5px;
-  border-radius: 7px;
+  width: 52px;
+  height: 20px;
+  padding: 0 1px 0 4px;
+  border-radius: 6px;
   border: 1px solid rgba(148, 163, 184, 0.14);
   background: rgba(15, 22, 43, 0.75);
   color: #e6ecff;
   font-family: var(--font);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
@@ -6545,18 +6592,18 @@ h1, h2, h3, p {
 }
 
 .chart-time-arrow {
-  font-size: 11px;
+  font-size: 10px;
   color: var(--muted-2);
 }
 
 .chart-time-clear {
-  width: 20px;
-  height: 20px;
+  width: 17px;
+  height: 17px;
   display: grid;
   place-items: center;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 5px;
   background: rgba(148, 163, 184, 0.08);
   color: #9da9c8;
   cursor: pointer;
@@ -6572,10 +6619,10 @@ h1, h2, h3, p {
 .chart-zoom-controls {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  height: 28px;
-  padding: 0 3px;
-  border-radius: 10px;
+  gap: 1px;
+  height: 26px;
+  padding: 0 2px;
+  border-radius: 9px;
   border: 1px solid var(--border);
   background: rgba(12, 19, 39, 0.72);
   flex-shrink: 0;
@@ -6587,10 +6634,10 @@ h1, h2, h3, p {
 }
 
 .chart-zoom-scale {
-  min-width: 30px;
+  min-width: 26px;
   padding: 0 2px;
   text-align: center;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 650;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -6599,8 +6646,8 @@ h1, h2, h3, p {
 }
 
 .chart-zoom-btn {
-  width: 20px;
-  height: 20px;
+  width: 19px;
+  height: 19px;
   display: grid;
   place-items: center;
   padding: 0;
@@ -9925,16 +9972,27 @@ a.is-last-opened-chat,
 }
 
 .data-table tr.is-last-opened-row > td {
-  background: linear-gradient(90deg, rgba(250, 204, 21, 0.24) 0%, rgba(250, 204, 21, 0.15) 38%, rgba(250, 204, 21, 0.06) 100%) !important;
-  border-bottom-color: rgba(250, 204, 21, 0.18);
+  background: rgba(250, 204, 21, 0.07) !important;
+  border-bottom-color: rgba(250, 204, 21, 0.32);
+  box-shadow: inset 0 1px 0 rgba(250, 204, 21, 0.28), inset 0 -1px 0 rgba(250, 204, 21, 0.28);
 }
 
 .data-table tr.is-last-opened-row > td:first-child {
-  box-shadow: inset 3px 0 0 #facc15;
+  box-shadow: inset 3px 0 0 #facc15, inset 0 1px 0 rgba(250, 204, 21, 0.28), inset 0 -1px 0 rgba(250, 204, 21, 0.28);
 }
 
 .operators-table tr.is-last-opened-row > td {
   background: linear-gradient(90deg, rgba(250, 204, 21, 0.28) 0%, rgba(250, 204, 21, 0.16) 45%, rgba(250, 204, 21, 0.07) 100%) !important;
+}
+
+.top-operators-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.top-operators-chart {
+  flex: 1 1 0;
+  min-height: 310px;
 }
 
 .mpsp-work-toggle.is-existing {

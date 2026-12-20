@@ -43,6 +43,7 @@ import {
   PERIOD_OPTIONS, anchorFromDay, anchorToDay, buildCoverageIntervals, buildEventTimelineSnapshots,
   buildRangeSeries, chartStepMinutesForDays, monthLabelRu, rangeDaysCount, rangeForAnchor,
 } from '../lib/chatFilters';
+import { OVERVIEW_LINES } from '../lib/overviewScope';
 import { usePersistentState } from '../lib/persistentState';
 import { fmtDate, fmtDateShort, fmtDateTime, fmtDayLabel, fmtDuration, fmtNum, fmtRange, initials } from '../lib/format';
 import { isSameChatTarget, useLastOpenedChat } from '../lib/chatOpenTracker';
@@ -629,7 +630,7 @@ function ScopeSelects({
 }) {
   return (
     <>
-      <label className="select-wrap select-wrap-compact">
+      <label className="select-wrap select-wrap-compact scope-group-select">
         <span className="select-label">Группа</span>
         <select
           className="select"
@@ -642,7 +643,7 @@ function ScopeSelects({
           ))}
         </select>
       </label>
-      <div className="select-wrap select-wrap-compact">
+      <div className="select-wrap select-wrap-compact scope-employee-select">
         <span className="select-label">Сотрудник</span>
         <EmployeeMultiSelect
           values={selectedEmployees}
@@ -876,8 +877,33 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     return map;
   }, [dataset, lineData]);
 
-  // Группы/подразделения — только те, что встречаются у сотрудников выбранной линии.
+  // Группы/подразделения — по каталогу линий «Сводки» (overviewScope):
+  // для 1л ЭДО только пять её групп, для 2л — профильные группы линии,
+  // служебные и чужие подразделения в фильтр не попадают.
+  const overviewLine = useMemo(
+    () => OVERVIEW_LINES.find((line) => line.chatLineKey === effectiveLineKey) || null,
+    [effectiveLineKey],
+  );
+  const lineGroupValues = useMemo(
+    () => (overviewLine?.groups?.length ? overviewLine.groups.map((g) => g.value) : null),
+    [overviewLine],
+  );
+  const resolveLineGroup = (rawDept) => {
+    const dept = String(rawDept || '').trim();
+    if (!dept || !overviewLine?.groups?.length) return dept;
+    const direct = overviewLine.groups.find((g) => g.value === dept || g.label === dept);
+    if (direct) return direct.value;
+    const alias = overviewLine.groups.find((g) => (
+      (g.employeeDepts || []).includes(dept)
+      || (g.eventDepts || []).includes(dept)
+      || (g.employeeGroups || []).includes(dept)
+    ));
+    return alias ? alias.value : dept;
+  };
   const groupOptions = useMemo(() => {
+    if (lineGroupValues?.length) {
+      return [...lineGroupValues].sort((a, b) => a.localeCompare(b, 'ru'));
+    }
     const out = [];
     const seen = new Set();
     for (const op of lineData.operators || []) {
@@ -888,20 +914,24 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       }
     }
     return out.sort((a, b) => a.localeCompare(b, 'ru'));
-  }, [lineData, nameToGroup]);
+  }, [lineGroupValues, lineData, nameToGroup]);
+
+  useEffect(() => {
+    if (group && groupOptions.length && !groupOptions.includes(group)) setGroup('');
+  }, [group, groupOptions]);
 
   const employeeOptions = useMemo(() => {
     const names = new Set();
     for (const op of lineData.operators || []) {
       if (!op?.name) continue;
-      const opGroup = op.dept || nameToGroup.get(op.name) || '';
+      const opGroup = resolveLineGroup(op.dept || nameToGroup.get(op.name) || '');
       if (group ? opGroup === group : groupOptions.includes(opGroup)) names.add(op.name);
     }
     for (const name of selectedEmployees) {
       if (name) names.add(name);
     }
     return [...names].sort((a, b) => a.localeCompare(b, 'ru'));
-  }, [lineData, group, selectedEmployees, nameToGroup, groupOptions]);
+  }, [lineData, group, selectedEmployees, nameToGroup, groupOptions, overviewLine]);
 
   const reportLineData = useMemo(() => {
     if (reportLineKey === defaultLineKey) return dataset.chats || {};
@@ -951,7 +981,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     return [...set].sort().reverse();
   }, [reportDays, reportRangeStart]);
 
-  const rowGroupOf = (row) => row.dept || nameToGroup.get(row.op) || 'Без группы';
+  const rowGroupOf = (row) => resolveLineGroup(row.dept || nameToGroup.get(row.op) || 'Без группы');
 
   const matchesEmployee = (name) => (
     selectedEmployees.length === 0 || selectedEmployees.includes(name)
@@ -1007,7 +1037,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
 
   const timingScopeMatches = (t) => {
     if (!group && selectedEmployees.length === 0) return true;
-    const g = t.operatorDept || nameToGroup.get(t.operatorName) || '';
+    const g = resolveLineGroup(t.operatorDept || nameToGroup.get(t.operatorName) || '');
     if (group && g !== group) return false;
     if (!matchesEmployee(t.operatorName)) return false;
     return true;
@@ -1196,11 +1226,11 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     const day = t.day || String(t.closedAt || t.takenAt || t.createdAt || '').slice(0, 10);
     if (!(day >= rangeStart && day <= rangeEnd)) return false;
     if (!group && selectedEmployees.length === 0) return true;
-    const g = t.operatorDept || nameToGroup.get(t.operatorName) || '';
+    const g = resolveLineGroup(t.operatorDept || nameToGroup.get(t.operatorName) || '');
     if (group && g !== group) return false;
     if (!matchesEmployee(t.operatorName)) return false;
     return true;
-  }), [chatTimings, rangeStart, rangeEnd, group, selectedEmployees, nameToGroup]);
+  }), [chatTimings, rangeStart, rangeEnd, group, selectedEmployees, nameToGroup, overviewLine]);
 
   // Возобновлённые чаты за период: уникальные чаты с повторными сессиями.
   const resumedChatsCount = useMemo(() => {
@@ -1520,7 +1550,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     if (!(h.day >= rangeStart && h.day <= rangeEnd)) return false;
     if (!group && selectedEmployees.length === 0) return true;
     const match = (name, dept) => (
-      (!group || (dept || nameToGroup.get(name) || '') === group)
+      (!group || resolveLineGroup(dept || nameToGroup.get(name) || '') === group)
       && matchesEmployee(name)
     );
     if (h.kind === 'return') return match(h.fromName, h.fromDept);
@@ -1836,13 +1866,14 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           operatorGroup: row.dept || nameToGroup.get(row.op) || '',
         };
         for (const chat of row.chatDetails || []) {
-          const status = chat.parent === 'queue'
+          const computedStatus = chat.parent === 'queue'
             ? 'new'
             : chat.parent === 'unanswered'
               ? 'unanswered'
               : chat.parent === 'answered'
                 ? 'answered'
                 : (chat.answer ? 'answered' : 'unanswered');
+          const status = chat.resolvedStatus || computedStatus;
           items.push({
             ...chat,
             ...base,
@@ -1980,7 +2011,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const openClosedForOperator = (operatorRow) => {
     setDetailStatus('closed');
     setSelectedEmployees([operatorRow.op]);
-    const g = operatorRow.dept || nameToGroup.get(operatorRow.op) || '';
+    const g = rowGroupOf(operatorRow);
     if (group && g !== group) setGroup('');
     setTimeout(() => {
       document.getElementById('chat-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2259,7 +2290,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
         statusOf={chatDayStatus}
         statusLabels={CHAT_STATUS_LABELS}
         legend={CHAT_CAL_LEGEND}
-        hint="Первый клик — начало периода, второй — конец. Для периода больше одного дня диаграмма агрегируется по интервалам от 10 минут."
         dialogLabel="Выбор периода чатов"
       />
     </div>
@@ -2483,7 +2513,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       <div className="grid grid-2-1">
         <Card>
           <CardHeader title="Динамика показателей" />
-          <div className="scope-filters">
+          <div className="scope-filters dynamics-filters">
             <ScopeSelects
               group={group}
               selectedEmployees={selectedEmployees}
@@ -2492,8 +2522,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               onGroupChange={handleGroupChange}
               onEmployeesChange={setSelectedEmployees}
             />
-          </div>
-          <div className="chip-row dynamics-chip-row">
+            <div className="dynamics-chip-row">
             {CHAT_METRIC_KEYS.map((key) => {
               const active = metrics.includes(key);
               const meta = CHAT_METRICS[key];
@@ -2605,10 +2634,11 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               </div>
             </div>
           </div>
+          </div>
           <div
             ref={chartBoxRef}
             className={`chart-box dynamics-chart-box ${chartZoom > 1 && chartZoomAvailable ? 'is-zoomed' : ''} ${chartPanning ? 'is-panning' : ''}`}
-            style={{ height: 280, touchAction: chartZoom > 1 ? 'none' : undefined }}
+            style={{ height: 350, touchAction: chartZoom > 1 ? 'none' : undefined }}
             onPointerDown={handleChartPointerDown}
             onPointerMove={handleChartPointerMove}
             onPointerUp={endChartPan}
@@ -2734,30 +2764,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               </ComposedChart>
             </ResponsiveContainer>
           </div>
-          {hasCompletedMetric || !isSingleDay || eventTimelineActive || gapTimelineDays.length || chartTimeFilterActive || (chartZoom > 1 && chartZoomAvailable) ? (
-            <div className="chart-note">
-              {chartTimeFilterActive
-                ? `Интервал детализации: ${chartTimeWindowLabel.fromText}–${chartTimeWindowLabel.toText} (МСК), точек: ${chartFilteredData.length} из ${chartData.length}. `
-                : ''}
-              {chartZoom > 1 && chartZoomAvailable
-                ? `Масштаб ${Math.round(chartZoom * 100)}% · видно точек: ${chartWindow.count} из ${chartFilteredData.length}. `
-                : ''}
-              {eventTimelineActive
-                ? `${isSingleDay ? 'Исторический день' : 'Исторические дни'} ${eventDaysLabel}: динамика построена по событиям чатов (создание, взятие, ответ, закрытие; шаг ${chartTimeline.stepMinutes} мин). `
-                : ''}
-              {gapTimelineDays.length
-                ? `${gapTimelineDays.length === 1 ? 'Пробелы в дне' : 'Пробелы в днях'} ${gapDaysLabel}: дополнены по событиям чатов (шаг ${chartTimeline.stepMinutes} мин), фоновые срезы сохранены. `
-                : ''}
-              {!isSingleDay
-                ? `Период ${rangeDays} дн.: данные агрегированы с шагом ${chartStepLabel}. `
-                : ''}
-              {hasCompletedMetric
-                ? (showCompletedCandles
-                  ? 'Завершённые — свечки вниз от линии «В работе»: высота показывает, сколько чатов закрылось между соседними срезами (разница счетчика завершённых).'
-                  : `Завершённые — столбцы: сколько чатов закрылось за интервал (шаг ${chartStepLabel}).`)
-                : ''}
-            </div>
-          ) : null}
           {employeeLegend.length ? (
             <div className="chart-employee-legend" title="Сотрудники, вошедшие в расчёт диаграммы за выбранный период">
               <span className="chart-employee-legend-label">Сотрудники:</span>
@@ -2770,7 +2776,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           ) : null}
         </Card>
 
-        <Card>
+        <Card className="top-operators-card">
           <CardHeader
             title={topMode === 'workload' ? 'Загруженность операторов' : 'Топ операторов'}
             actions={
@@ -2814,7 +2820,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               }
             />
           ) : (
-            <div className="chart-box" style={{ height: 324 }}>
+            <div className="chart-box top-operators-chart">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={topOperators}
@@ -2833,7 +2839,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                   <YAxis
                     type="category"
                     dataKey="name"
-                    width={118}
+                    width={150}
                     tick={{ fill: '#c7d0e6', fontSize: 11.5 }}
                     axisLine={false}
                     tickLine={false}

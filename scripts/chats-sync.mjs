@@ -37,6 +37,7 @@ import {
 } from './chat-arrivals.mjs';
 import { loadSabyCookies } from './saby-client.mjs';
 import { appendChatLog, classifyChatError } from './chat-logs.mjs';
+import { recheckStaleChatStatuses } from './chat-status-recheck.mjs';
 import { syncKpiIfStale } from './kpi-sync.mjs';
 import {
   ensureShifts, findShiftInfo, isShiftActive, loadShiftCache,
@@ -738,6 +739,16 @@ async function main() {
   // и обновляем справочник удачными данными API.
   const directory = loadOperatorDirectory();
   const arrivalCache = loadChatArrivals();
+  // Раз в час актуализируем статусы чатов, которые в последних срезах дней
+  // остались «Отвеченными»/«Неотвеченными»/«Новыми», хотя уже закрыты.
+  try {
+    const statusRecheck = await recheckStaleChatStatuses({ cookies, log: (msg) => log(msg) });
+    if (!statusRecheck.skipped && statusRecheck.updated > 0) {
+      log(`Статусы чатов: актуализировано ${statusRecheck.updated} из ${statusRecheck.checked}`);
+    }
+  } catch (err) {
+    log(`Проверка статусов чатов: ${errorText(err)}`);
+  }
   let directoryChanged = false;
   let arrivalsChanged = false;
   try {

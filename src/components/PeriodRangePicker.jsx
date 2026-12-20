@@ -86,7 +86,6 @@ export default function PeriodRangePicker({
   statusOf = () => 'full',
   statusLabels = DEFAULT_LABELS,
   legend = null,
-  hint = '',
   dialogLabel = 'Выбор периода',
   presets = [
     { kind: 'day', label: 'День', title: 'Последний закрытый день' },
@@ -266,7 +265,6 @@ export default function PeriodRangePicker({
               ))}
             </div>
           ) : null}
-          {hint ? <div className="mpsp-cal-hint">{hint}</div> : null}
         </div>
       ) : null}
     </div>
