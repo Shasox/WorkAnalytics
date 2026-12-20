@@ -976,17 +976,21 @@ function loadChats() {
     // с нормализованными ФИО операторов. Для 2-й ступени тайминги считаются
     // от поступления чата в линию после передачи с 1-й линии.
     const timingSourceSnaps = lineLiveSnaps.filter((snap) => snap.source !== 'upload');
-    lineResult.handoffs = analyzeChatHandoffs(timingSourceSnaps);
-    if (lineResult.handoffs.length > 5000) {
-      lineResult.handoffs = lineResult.handoffs.slice(-5000);
-    }
-    lineResult.chatTimings = buildChatTimings(timingSourceSnaps, {
+    const liveChatTimings = buildChatTimings(timingSourceSnaps, {
       secondaryLine: !isPrimary,
       lineFolder: lineCfg.folder,
       lineChannels: lineCfg.channels,
       arrivals: chatArrivals,
       operatorOverrides: chatOperatorOverrides,
     });
+    // Тайминги передаём в анализ событий: если снимки не застали чат в очереди,
+    // но сегмент оператора в таймингах завершён возвратом (solutionBasis: 'return'),
+    // transfer уточняется до return + retake.
+    lineResult.handoffs = analyzeChatHandoffs(timingSourceSnaps, { timings: liveChatTimings });
+    if (lineResult.handoffs.length > 5000) {
+      lineResult.handoffs = lineResult.handoffs.slice(-5000);
+    }
+    lineResult.chatTimings = liveChatTimings;
     // Тайминги из загруженных печатных форм «Список чатов»: для дней без
     // фоновой выгрузки считаем импорт полным источником, а для дней с живыми
     // снимками сохраняем живые тайминги и только добираем чаты из дырок дня.

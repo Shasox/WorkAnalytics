@@ -48,7 +48,118 @@ function closedSignature(entry) {
   return '';
 }
 
-export function analyzeChatHandoffs(snapshots) {
+function formatMskStamp(ms) {
+  if (!Number.isFinite(Number(ms))) return null;
+  const d = new Date(Number(ms) + 3 * 60 * 60 * 1000);
+  const iso = d.toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 19)}`;
+}
+
+function timingOperatorMatches(t, uuid, name) {
+  const tUid = String(t?.operatorUuid || '').trim().toLowerCase();
+  const hUid = String(uuid || '').trim().toLowerCase();
+  if (tUid && hUid) return tUid === hUid;
+  const tName = String(t?.operatorName || '').trim().toLowerCase();
+  const hName = String(name || '').trim().toLowerCase();
+  return Boolean(tName && hName && tName === hName);
+}
+
+/**
+ * Уточняет события по таймингам: если снимки не застали чат в очереди и
+ * получился transfer A→B, но в таймингах сегмент A завершён возвратом в
+ * очередь (solutionBasis: 'return'), а B взял чат после этого — заменяем
+ * transfer на return + retake (с фактическим временем возврата и взятия).
+ */
+function refineHandoffsWithTimings(handoffs, timings) {
+  if (!Array.isArray(handoffs) || !handoffs.length) return handoffs;
+  if (!Array.isArray(timings) || !timings.length) return handoffs;
+  const byChat = new Map();
+  for (const t of timings) {
+    const id = String(t?.id || '');
+    if (!id) continue;
+    if (!byChat.has(id)) byChat.set(id, []);
+    byChat.get(id).push(t);
+  }
+  const result = [];
+  for (const h of handoffs) {
+    if (!h || h.kind !== 'transfer' || !h.chatId || !h.from || !h.to) {
+      result.push(h);
+      continue;
+    }
+    const list = byChat.get(String(h.chatId)) || [];
+    if (!list.length) {
+      result.push(h);
+      continue;
+    }
+    const handoffMs = tsToMs(h.at || h.atIso);
+    let best = null;
+    for (const seg of list) {
+      if (seg?.solutionBasis !== 'return') continue;
+      if (!timingOperatorMatches(seg, h.from, h.fromName)) continue;
+      const endMs = tsToMs(seg.segmentEndAt || seg.segmentEndRaw);
+      if (!Number.isFinite(endMs)) continue;
+      const diffMs = Number.isFinite(handoffMs) ? Math.abs(handoffMs - endMs) : 0;
+      if (Number.isFinite(handoffMs) && diffMs > 15 * 60 * 1000) continue;
+      const toSeg = list.find((t) => {
+        if (t === seg) return false;
+        if (!timingOperatorMatches(t, h.to, h.toName)) return false;
+        if (seg.session != null && t.session != null && String(t.session) !== String(seg.session)) return false;
+        const segIdx = Number(seg.operatorSegment) || 1;
+        const toIdx = Number(t.operatorSegment) || 1;
+        if (toIdx <= segIdx) return false;
+        const takenMs = tsToMs(t.takenAt || t.takenAtRaw || t.sessionStartAt || t.sessionStartRaw);
+        return Number.isFinite(takenMs) && takenMs >= endMs - 1000;
+      });
+      if (!toSeg) continue;
+      if (!best || diffMs < best.diffMs) best = { seg, toSeg, endMs, diffMs };
+    }
+    if (!best) {
+      result.push(h);
+      continue;
+    }
+    const { seg, toSeg, endMs } = best;
+    const takenRaw = toSeg.takenAt || toSeg.takenAtRaw || h.at || h.atIso;
+    const takenMs = tsToMs(toSeg.takenAt || toSeg.takenAtRaw || toSeg.sessionStartAt || toSeg.sessionStartRaw)
+      ?? tsToMs(h.at || h.atIso);
+    const waitSecs = Number.isFinite(endMs) && Number.isFinite(takenMs)
+      ? Math.max(0, Math.round((takenMs - endMs) / 1000))
+      : null;
+    const returnAt = seg.segmentEndRaw || formatMskStamp(endMs) || h.at || h.atIso;
+    const fromName = h.fromName || seg.operatorName || h.from;
+    const fromDept = h.fromDept || seg.operatorDept || '';
+    result.push({
+      kind: 'return',
+      chatId: h.chatId,
+      from: h.from,
+      fromName,
+      fromDept,
+      to: null,
+      toName: null,
+      toDept: '',
+      at: returnAt,
+      atIso: seg.segmentEndAt || (Number.isFinite(endMs) ? new Date(endMs).toISOString() : h.atIso || null),
+      day: String(seg.day || seg.segmentEndAt || returnAt || h.day || '').slice(0, 10) || h.day,
+    });
+    result.push({
+      kind: 'retake',
+      chatId: h.chatId,
+      from: h.from,
+      fromName,
+      fromDept,
+      to: h.to,
+      toName: h.toName || toSeg.operatorName || h.to,
+      toDept: h.toDept || toSeg.operatorDept || '',
+      at: takenRaw,
+      atIso: Number.isFinite(takenMs) ? new Date(takenMs).toISOString() : h.atIso || null,
+      day: String(toSeg.day || takenRaw || h.day || '').slice(0, 10) || h.day,
+      waitSecs,
+      sameOperator: h.from === h.to,
+    });
+  }
+  return result;
+}
+
+export function analyzeChatHandoffs(snapshots, options = {}) {
   const handoffs = [];
   const chats = new Map(); // chatId -> state
 
@@ -420,10 +531,11 @@ export function analyzeChatHandoffs(snapshots) {
     }
   }
 
-  for (let i = 0; i < handoffs.length; i += 1) {
-    handoffs[i].id = `h${i + 1}`;
+  const refined = refineHandoffsWithTimings(handoffs, options?.timings || []);
+  for (let i = 0; i < refined.length; i += 1) {
+    refined[i].id = `h${i + 1}`;
   }
-  return handoffs;
+  return refined;
 }
 
 /** Свод по операторам за день по событиям handoffs. */
