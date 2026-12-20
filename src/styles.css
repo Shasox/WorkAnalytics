@@ -6478,6 +6478,7 @@ h1, h2, h3, p {
   grid-template-columns: repeat(3, max-content);
   gap: 4px;
   align-items: center;
+  margin: 0 auto;
 }
 
 .dynamics-chip-row .metric-chip {
@@ -6498,7 +6499,6 @@ h1, h2, h3, p {
   justify-content: flex-end;
   flex-wrap: nowrap;
   gap: 4px;
-  margin-left: auto;
   flex-shrink: 0;
 }
 
