@@ -2532,6 +2532,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       label: 'Завершено',
       value: totals.completed || 0,
       icon: CheckCircle2,
+      sticker: '✅',
       help: 'Количество закрытых чатов',
       detailKey: 'closed',
       compareKey: 'completed',
@@ -2580,12 +2581,13 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       {syncCard}
 
       <div className={`stats-grid stats-grid-6 chat-kpi-grid ${isClosedDay ? 'is-closed-day' : ''}`}>
-        {visibleStatCards.map(({ key, label, value, icon, hint, help, detailKey, compareKey }) => (
+        {visibleStatCards.map(({ key, label, value, icon, hint, help, detailKey, compareKey, sticker }) => (
           <StatCard
             key={key}
             label={label}
             value={fmtNum(value)}
             icon={icon}
+            sticker={sticker}
             color={CHAT_METRICS[key].color}
             hint={hint}
             help={help}

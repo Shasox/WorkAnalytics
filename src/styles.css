@@ -538,6 +538,7 @@ h1, h2, h3, p {
 /* ---------------- Stat cards ---------------- */
 
 .stat-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -547,6 +548,41 @@ h1, h2, h3, p {
   background: linear-gradient(160deg, rgba(25, 36, 68, 0.95), rgba(14, 21, 43, 0.95));
   transition: transform 0.18s ease, border-color 0.18s ease;
   min-width: 0;
+}
+
+/* Фоновый эмодзи-стикер в правой трети карточки KPI */
+.stat-card.has-sticker {
+  container-type: inline-size;
+  isolation: isolate;
+}
+
+.stat-sticker {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 33.333%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 4px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  font-size: clamp(42px, 22cqw, 72px);
+  line-height: 1;
+  opacity: 0.16;
+  filter: saturate(0.85);
+  z-index: 0;
+  border-radius: 0 16px 16px 0;
+}
+
+.stat-card.has-sticker > .stat-top,
+.stat-card.has-sticker > .stat-value,
+.stat-card.has-sticker > .stat-foot,
+.stat-card.has-sticker > .stat-footer {
+  position: relative;
+  z-index: 1;
 }
 
 .stat-card:hover {

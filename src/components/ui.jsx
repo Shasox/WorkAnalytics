@@ -106,6 +106,7 @@ export function StatCard({
   color = '#7c8cff',
   delta,
   footer,
+  sticker = null,
   onClick,
   title,
   ariaLabel,
@@ -113,6 +114,9 @@ export function StatCard({
 }) {
   const goodUp = delta?.goodWhenUp ?? true;
   const isGood = delta ? (delta.value >= 0 ? goodUp : !goodUp) : true;
+  const stickerNode = sticker ? (
+    <span className="stat-sticker" aria-hidden="true">{sticker}</span>
+  ) : null;
   const inner = (
     <>
       <div className="stat-top">
@@ -151,18 +155,24 @@ export function StatCard({
     return (
       <button
         type="button"
-        className={`stat-card is-clickable ${active ? 'is-active-filter' : ''}`}
+        className={`stat-card is-clickable ${sticker ? 'has-sticker' : ''} ${active ? 'is-active-filter' : ''}`}
         onClick={onClick}
         title={title}
         aria-label={ariaLabel || title || `${label}: ${value}`}
         aria-pressed={active}
       >
+        {stickerNode}
         {inner}
       </button>
     );
   }
 
-  return <div className="stat-card" title={title}>{inner}</div>;
+  return (
+    <div className={`stat-card ${sticker ? 'has-sticker' : ''}`} title={title}>
+      {stickerNode}
+      {inner}
+    </div>
+  );
 }
 
 export function Badge({ children, tone = 'neutral', dot = false }) {
