@@ -75,7 +75,7 @@ function buildTimelineSessionEvents({
   c, events, lineFolderNumeric, lineIds = null, operatorMetaLower, chatsMeta,
   solutionFromLineArrival = false, averageIterations = false, lineSteps = null,
 }) {
-  const list = (events || [])
+  let list = (events || [])
     .filter((e) => e && e.type && Number.isFinite(Number(e.atMs)))
     .map((e) => ({ ...e, atMs: Number(e.atMs) }))
     .sort((a, b) => a.atMs - b.atMs || String(a.type).localeCompare(String(b.type)));
@@ -221,6 +221,65 @@ function buildTimelineSessionEvents({
     };
   };
 
+  // Saby иногда группирует служебные сообщения и не отдаёт отдельный `take`
+  // следующего оператора (например, возврат в очередь и взятие другим
+  // сотрудником в одну минуту). Тогда сессия из EventsList теряет сегмент
+  // оператора, хотя фоновые срезы его зафиксировали (c.segments: takenAtMs /
+  // startedSeenMs). Подмешиваем недостающие взятия из сегментов снимков,
+  // чтобы после queue_return открывался сегмент следующего оператора.
+  const existingTakeEvents = list.filter((e) => e?.type === 'take' && Number.isFinite(Number(e.atMs)));
+  const hasTakeForSegment = (uid, name, atMs) => {
+    const uidL = uid ? String(uid).toLowerCase() : '';
+    const nameL = name ? String(name).trim().toLowerCase() : '';
+    return existingTakeEvents.some((ev) => {
+      const evUid = ev.uuid ? String(ev.uuid).toLowerCase() : '';
+      const evName = ev.name ? String(ev.name).trim().toLowerCase() : '';
+      const sameOp = uidL && evUid ? uidL === evUid : Boolean(nameL && evName && nameL === evName);
+      if (!sameOp) return false;
+      return Math.abs(Number(ev.atMs) - atMs) <= 15000;
+    });
+  };
+  const injectedTakes = [];
+  for (const seg of c.segments || []) {
+    if (!seg || (!seg.operatorUuid && !seg.operatorName)) continue;
+    const takenMs = seg.takenAtMs ?? seg.startedSeenMs;
+    if (takenMs == null || !Number.isFinite(Number(takenMs))) continue;
+    let uid = seg.operatorUuid ? String(seg.operatorUuid) : '';
+    let nm = String(seg.operatorName || '').trim();
+    let meta = uid ? operatorMetaLower.get(uid.toLowerCase()) : null;
+    if (!nm && meta?.name) nm = meta.name;
+    if (!uid && nm) {
+      const lower = nm.toLowerCase();
+      for (const [key, m] of operatorMetaLower.entries()) {
+        if (String(m?.name || '').trim().toLowerCase() === lower) {
+          uid = key;
+          meta = m;
+          break;
+        }
+      }
+    }
+    if (!uid && !nm) continue;
+    // Внешние сотрудники (другая линия) не должны попадать в сегменты нашей линии.
+    if (isExternalOperator(uid || null, nm)) continue;
+    if (hasTakeForSegment(uid || null, nm, Number(takenMs))) continue;
+    if (injectedTakes.some((ev) => Math.abs(ev.atMs - Number(takenMs)) <= 2000
+      && ((uid && ev.uuid && ev.uuid.toLowerCase() === uid.toLowerCase())
+        || (!uid && ev.name && ev.name.toLowerCase() === nm.toLowerCase())))) continue;
+    injectedTakes.push({
+      type: 'take',
+      uuid: uid || null,
+      name: meta?.name || nm,
+      atMs: Number(takenMs),
+      at: toMskStamp(Number(takenMs)),
+      __fromSnapshot: true,
+    });
+  }
+  if (injectedTakes.length) {
+    list = [...list, ...injectedTakes].sort((a, b) => (
+      a.atMs - b.atMs || String(a.type).localeCompare(String(b.type))
+    ));
+  }
+
   for (const ev of list) {
     if (ev.type === 'line_transfer') {
       const matchesOurLine = ev.channelResponsible != null
@@ -312,9 +371,24 @@ function buildTimelineSessionEvents({
     if (ev.type === 'message') {
       if (!started || !currentSession || !ev.person || ev.robot) continue;
       const personLower = String(ev.person).toLowerCase();
-      const opLower = currentSeg?.operatorUuid ? String(currentSeg.operatorUuid).toLowerCase() : '';
-      const isCurrentOperator = Boolean(opLower && personLower === opLower);
-      const isOtherOperator = !isCurrentOperator && operatorMetaLower.has(personLower);
+      let opLower = currentSeg?.operatorUuid ? String(currentSeg.operatorUuid).toLowerCase() : '';
+      let isCurrentOperator = Boolean(opLower && personLower === opLower);
+      let isOtherOperator = !isCurrentOperator && operatorMetaLower.has(personLower);
+      // Фолбэк, если в EventsList нет не только `take`, но и сегмента в снимках:
+      // после возврата в очередь сессия открыта без активного оператора, а
+      // сообщение пишет известный сотрудник нашей линии — открываем его сегмент
+      // по времени первого сообщения (или ожидания в очереди).
+      if (!currentSeg && operatorMetaLower.has(personLower)) {
+        const meta = operatorMetaLower.get(personLower);
+        const awaiting = currentSession.awaitingSinceMs != null && currentSession.awaitingSinceMs <= ev.atMs
+          ? currentSession.awaitingSinceMs
+          : null;
+        currentSession.awaitingSinceMs = null;
+        startSeg(ev.person, meta?.name || ev.name || '', ev.atMs, ev.at, awaiting);
+        opLower = personLower;
+        isCurrentOperator = true;
+        isOtherOperator = false;
+      }
       if (!isCurrentOperator && !isOtherOperator) {
         // Сообщение клиента. Время ответа клиента — от последнего сообщения
         // оператора в текущем сегменте до первого ответа клиента после него.

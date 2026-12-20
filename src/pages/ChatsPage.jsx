@@ -161,6 +161,122 @@ function parseTimingMs(value) {
   return Number.isFinite(ms) ? ms : null;
 }
 
+/* ---------- События «Передач и возобновлений» в «Статусе» детализаций ---------- */
+
+function handoffTimeMs(h) {
+  return parseTimingMs(h?.at) ?? parseTimingMs(h?.atIso) ?? null;
+}
+
+function handoffNear(atMs, boundaryMs, toleranceMs = 180000) {
+  if (atMs == null || boundaryMs == null) return false;
+  return Math.abs(Number(atMs) - Number(boundaryMs)) <= toleranceMs;
+}
+
+function timingStartMs(t) {
+  if (!t) return null;
+  return parseTimingMs(
+    t.takenAt || t.sessionStartAt || t.sessionStartRaw || t.lineArrivalAt || t.createdAt,
+  );
+}
+
+function timingEndMs(t) {
+  if (!t) return null;
+  return parseTimingMs(
+    t.segmentEndAt || t.segmentEndRaw || t.closedAt || t.sessionEndAt || t.sessionEndRaw,
+  );
+}
+
+function handoffMatchesOperator(timing, uuid, name) {
+  const tUid = String(timing?.operatorUuid || '').trim().toLowerCase();
+  const hUid = String(uuid || '').trim().toLowerCase();
+  if (tUid && hUid) return tUid === hUid;
+  const tName = String(timing?.operatorName || '').trim().toLowerCase();
+  const hName = String(name || '').trim().toLowerCase();
+  return Boolean(tName && hName && tName === hName);
+}
+
+function handoffEventTitle(h) {
+  const time = fmtStamp(h?.at || h?.atIso || '');
+  const atPart = time ? ` в ${time}` : '';
+  if (h?.kind === 'return') {
+    return `${h.fromName || 'Оператор'} вернул чат в очередь${atPart}`;
+  }
+  if (h?.kind === 'retake') {
+    const wait = h.waitSecs != null ? ` · ожидание ${fmtWait(h.waitSecs)}` : '';
+    return `${h.toName || 'Оператор'} ${h.sameOperator ? 'забрал чат обратно' : 'взял чат из очереди'}${atPart}${wait}`;
+  }
+  if (h?.kind === 'transfer') {
+    return `${h.fromName || 'Оператор'} → ${h.toName || 'Очередь'}${atPart}`;
+  }
+  return '';
+}
+
+function handoffBadgeOf(h) {
+  if (h?.kind === 'return') {
+    return { key: `return-${h.id || h.at}`, label: 'Возврат в очередь', tone: 'amber', title: handoffEventTitle(h) };
+  }
+  if (h?.kind === 'retake') {
+    return {
+      key: `retake-${h.id || h.at}`,
+      label: h.sameOperator ? 'Забрал обратно' : 'Перехват из очереди',
+      tone: 'blue',
+      title: handoffEventTitle(h),
+    };
+  }
+  if (h?.kind === 'transfer') {
+    return { key: `transfer-${h.id || h.at}`, label: 'Передача', tone: 'violet', title: handoffEventTitle(h) };
+  }
+  return null;
+}
+
+function handoffBadgesForTiming(timing, handoffs) {
+  if (!timing || !Array.isArray(handoffs) || !handoffs.length) return [];
+  const startMs = timingStartMs(timing);
+  const endMs = timingEndMs(timing);
+  const badges = [];
+  for (const h of handoffs) {
+    if (!h || !h.kind || h.kind === 'resume') continue;
+    const atMs = handoffTimeMs(h);
+    if (h.kind === 'return') {
+      if (!handoffMatchesOperator(timing, h.from, h.fromName)) continue;
+      if (!handoffNear(atMs, endMs ?? startMs)) continue;
+      const badge = handoffBadgeOf(h);
+      if (badge) badges.push(badge);
+    } else if (h.kind === 'retake') {
+      if (!handoffMatchesOperator(timing, h.to, h.toName)) continue;
+      if (!handoffNear(atMs, startMs)) continue;
+      const badge = handoffBadgeOf(h);
+      if (badge) badges.push(badge);
+    } else if (h.kind === 'transfer') {
+      if (handoffMatchesOperator(timing, h.from, h.fromName) && handoffNear(atMs, endMs ?? startMs)) {
+        const badge = handoffBadgeOf(h);
+        if (badge) badges.push({ ...badge, key: `transfer-out-${h.id || h.at}` });
+      } else if (handoffMatchesOperator(timing, h.to, h.toName) && handoffNear(atMs, startMs)) {
+        const badge = handoffBadgeOf(h);
+        if (badge) {
+          badges.push({
+            ...badge,
+            key: `transfer-in-${h.id || h.at}`,
+            label: 'Принял передачу',
+            title: `${h.toName || 'Оператор'} принял чат от ${h.fromName || 'оператора'}${h.at ? ` в ${fmtStamp(h.at)}` : ''}`,
+          });
+        }
+      }
+    }
+  }
+  return badges;
+}
+
+function handoffBadgesForChat(handoffs) {
+  if (!Array.isArray(handoffs) || !handoffs.length) return [];
+  return handoffs
+    .filter((h) => h && h.kind && h.kind !== 'resume')
+    .slice()
+    .sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')))
+    .map((h) => handoffBadgeOf(h))
+    .filter(Boolean);
+}
+
 function fmtChatCreatedClock(value) {
   if (!value) return '';
   const raw = String(value).trim();
@@ -885,6 +1001,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const [timeFilters, setTimeFilters] = usePersistentState('chats.timeFilters', { reaction: '', iteration: '', solution: '' });
   const [timeEmployeeFilter, setTimeEmployeeFilter] = usePersistentState('chats.timeEmployeeFilter', []);
   const [timeChatQuery, setTimeChatQuery] = usePersistentState('chats.timeChatQuery', '');
+  const [detailChatQuery, setDetailChatQuery] = usePersistentState('chats.detailChatQuery', '');
   const [detailVisibleLimit, setDetailVisibleLimit] = useState(DETAIL_VISIBLE_INITIAL);
   const [timeVisibleLimit, setTimeVisibleLimit] = useState(TIME_VISIBLE_INITIAL);
   const [chartZoom, setChartZoom] = useState(1);
@@ -936,6 +1053,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     setTimeFilters({ reaction: '', iteration: '', solution: '' });
     setTimeEmployeeFilter([]);
     setTimeChatQuery('');
+    setDetailChatQuery('');
     setExpandedDetailChats(new Set());
     setChatRange(null);
   }, [effectiveLineKey]);
@@ -970,7 +1088,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
 
   useEffect(() => {
     setDetailVisibleLimit(DETAIL_VISIBLE_INITIAL);
-  }, [rangeStart, rangeEnd, group, selectedEmployees, detailStatus, effectiveLineKey]);
+  }, [rangeStart, rangeEnd, group, selectedEmployees, detailStatus, detailChatQuery, effectiveLineKey]);
 
   useEffect(() => {
     setTimeVisibleLimit(TIME_VISIBLE_INITIAL);
@@ -2014,6 +2132,25 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     [filteredHandoffs],
   );
 
+  // События «Передач и возобновлений» по чатам для бейджей в «Статусе»
+  // «Детализации по времени» и «Детализации чатов». Возобновление в этих
+  // таблицах уже показывается отдельным бейджем «Возобновлён», поэтому
+  // resume сюда не включаем.
+  const handoffsByChat = useMemo(() => {
+    const map = new Map();
+    for (const h of scopedHandoffs) {
+      if (!h || !h.kind || h.kind === 'resume') continue;
+      const key = String(h.chatId || '');
+      if (!key) continue;
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(h);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+    }
+    return map;
+  }, [scopedHandoffs]);
+
   // Детализация чатов: собираем чаты из последнего среза выбранного периода
   // (активные из chatDetails, очередь из queueChats, завершённые из closedChats).
   // У последнего среза каждого дня списки чатов сохраняются в dataset.json; если
@@ -2248,20 +2385,29 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   }, [latestSnap, latestRows, scopedSnapshots, scopedTimings, group, selectedEmployees, nameToGroup, rangeStart, rangeEnd, rangeDays, timingsById]);
 
   const detailItems = useMemo(() => {
+    const rawQuery = detailChatQuery.trim().toLowerCase();
+    const uuidQuery = parseUuidFromQuery(detailChatQuery);
     const list = detailItemsAll.filter((item) => {
+      let statusMatches = true;
       switch (detailStatus) {
-        case 'all': return true;
-        case 'new': return item.status === 'new';
-        case 'in_progress': return item.status === 'unanswered' || item.status === 'answered';
-        case 'unanswered': return item.status === 'unanswered';
-        case 'answered': return item.status === 'answered';
-        case 'closed': return item.status === 'closed';
-        case 'resumed': return Boolean(item.hasResume);
-        default: return true;
+        case 'all': statusMatches = true; break;
+        case 'new': statusMatches = item.status === 'new'; break;
+        case 'in_progress': statusMatches = item.status === 'unanswered' || item.status === 'answered'; break;
+        case 'unanswered': statusMatches = item.status === 'unanswered'; break;
+        case 'answered': statusMatches = item.status === 'answered'; break;
+        case 'closed': statusMatches = item.status === 'closed'; break;
+        case 'resumed': statusMatches = Boolean(item.hasResume); break;
+        default: statusMatches = true;
       }
+      if (!statusMatches) return false;
+      if (!rawQuery) return true;
+      const uuid = String(item.uuid || '').toLowerCase();
+      const id = String(item.id || '').toLowerCase();
+      if (uuidQuery) return uuid.includes(uuidQuery);
+      return uuid.includes(rawQuery) || id.includes(rawQuery);
     });
     return list.sort((a, b) => String(b.time || '').localeCompare(String(a.time || '')));
-  }, [detailItemsAll, detailStatus]);
+  }, [detailItemsAll, detailStatus, detailChatQuery]);
   const detailItemsVisible = useMemo(
     () => detailItems.slice(0, detailVisibleLimit),
     [detailItems, detailVisibleLimit],
@@ -3197,6 +3343,32 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
             onGroupChange={handleGroupChange}
             onEmployeesChange={setSelectedEmployees}
           />
+          <div className="time-detail-search-wrap detail-chat-search-wrap">
+            <div className="search-box time-detail-search detail-chat-search">
+              <Link2 size={15} />
+              <input
+                type="search"
+                value={detailChatQuery}
+                onChange={(e) => setDetailChatQuery(e.target.value)}
+                placeholder="Ссылка на чат:"
+                title="Вставьте ссылку на чат вида https://online.saby.ru/consultations/<uuid> (или UUID / ID чата)"
+                aria-label="Поиск по ссылке на чат"
+                spellCheck={false}
+                autoComplete="off"
+              />
+              {detailChatQuery ? (
+                <button
+                  type="button"
+                  className="time-detail-search-clear"
+                  onClick={() => setDetailChatQuery('')}
+                  title="Очистить поиск"
+                  aria-label="Очистить поиск по ссылке"
+                >
+                  <X size={13} />
+                </button>
+              ) : null}
+            </div>
+          </div>
         </div>
         {detailItems.length === 0 ? (
           <EmptyState
@@ -3211,7 +3383,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
             }
             text={
               detailItemsAll.length
-                ? 'Измените статус, группу или сотрудника. Детализация строится по срезам и событиям чатов за выбранный период (для многодневного периода — по всем дням).'
+                ? 'Измените статус, группу, сотрудника или ссылку на чат. Детализация строится по срезам и событиям чатов за выбранный период (для многодневного периода — по всем дням).'
                 : 'Детализация (ID чата, клиент, канал, статус, время) доступна по живым срезам и событиям чатов. В историческом CSV за сентябрь есть только агрегаты; для него список чатов не сохраняется.'
             }
           />
@@ -3234,6 +3406,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                 <tbody>
                   {detailItemsVisible.map((item) => {
                     const st = BASE_STATUS_META[item.status] || { label: item.status || '—', tone: 'neutral' };
+                    const handoffBadges = handoffBadgesForChat(handoffsByChat.get(String(item.id)) || []);
                     const timingList = timingsById.get(String(item.id)) || [];
                     const timing = item.hasResume
                       ? (item.primaryTimingKey
@@ -3270,6 +3443,11 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                           <td>
                             <div className="detail-status-cell">
                               <Badge tone={st.tone} dot>{st.label}</Badge>
+                              {handoffBadges.map((badge) => (
+                                <span key={badge.key} title={badge.title}>
+                                  <Badge tone={badge.tone} dot>{badge.label}</Badge>
+                                </span>
+                              ))}
                               {isResumed ? (
                                 <Badge tone="orange" dot>
                                   <span title={item.hasResume ? `Сессий консультации: ${item.sessionCount || 1}` : undefined}>
@@ -3353,6 +3531,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                                     <tbody>
                                       {item.sessionTimings.map((t) => {
                                         const sSt = BASE_STATUS_META[t.status] || { label: t.status || '—', tone: 'neutral' };
+                                        const sHandoffBadges = handoffBadgesForTiming(t, handoffsByChat.get(String(item.id)) || []);
                                         const isTransferred = t.status === 'transferred';
                                         const opSegment = Number(t.operatorSegment) || 1;
                                         const opSegmentsTotal = Number(t.operatorSegmentsTotal) || 1;
@@ -3392,6 +3571,11 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                                             <td>
                                               <div className="detail-status-cell">
                                                 <Badge tone={sSt.tone} dot>{sSt.label}</Badge>
+                                                {sHandoffBadges.map((badge) => (
+                                                  <span key={badge.key} title={badge.title}>
+                                                    <Badge tone={badge.tone} dot>{badge.label}</Badge>
+                                                  </span>
+                                                ))}
                                                 {t.noReply ? <Badge tone="red" dot>Не ответил</Badge> : null}
                                                 <AutoReplyBadge timing={t} />
                                               </div>
@@ -3784,6 +3968,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                 <tbody>
                   {timeFilteredVisible.map((t) => {
                     const st = BASE_STATUS_META[t.status] || { label: t.status || '—', tone: 'neutral' };
+                    const timeHandoffBadges = handoffBadgesForTiming(t, handoffsByChat.get(String(t.id)) || []);
                     const timeChatUrl = t.uuid ? `https://online.saby.ru/consultations/${t.uuid}` : '';
                     const isLastOpened = isSameChatTarget({ uuid: t.uuid, url: timeChatUrl, chatId: t.id }, lastOpenedChat);
                     return (
@@ -3836,6 +4021,11 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                         <td>
                           <div className="detail-status-cell">
                             <Badge tone={st.tone} dot>{st.label}</Badge>
+                            {timeHandoffBadges.map((badge) => (
+                              <span key={badge.key} title={badge.title}>
+                                <Badge tone={badge.tone} dot>{badge.label}</Badge>
+                              </span>
+                            ))}
                             {t.resumed ? <Badge tone="orange" dot>Возобновлён</Badge> : null}
                             {t.noReply ? <Badge tone="red" dot>Не ответил</Badge> : null}
                             <AutoReplyBadge timing={t} />

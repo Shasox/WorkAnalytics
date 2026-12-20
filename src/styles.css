@@ -6855,6 +6855,16 @@ h1, h2, h3, p {
   min-width: 240px;
 }
 
+/* Поиск по ссылке в «Детализации чатов» — компактнее, без длинного пояснения */
+.detail-chat-search-wrap {
+  flex: 0 1 220px;
+  min-width: 190px;
+}
+
+.time-detail-search.detail-chat-search {
+  min-width: 180px;
+}
+
 .time-detail-search input::-webkit-search-cancel-button {
   -webkit-appearance: none;
   display: none;

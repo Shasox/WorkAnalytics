@@ -260,6 +260,7 @@ export function analyzeChatHandoffs(snapshots) {
         st.inQueueSince = ts;
       }
       st.seenTs = ts;
+      st.queueMisses = 0;
     }
 
     /* ---------- 2) Назначения операторам ---------- */
@@ -281,9 +282,14 @@ export function analyzeChatHandoffs(snapshots) {
       if (st.state === 'queue') {
         if (st.lastOwner) {
           const fromMs = tsToMs(st.inQueueSince);
-          const toMs = tsToMs(ts);
-          const waitSecs = Number.isFinite(fromMs) && Number.isFinite(toMs)
-            ? Math.max(0, Math.round((toMs - fromMs) / 1000))
+          const actualTakenRaw = info.takenAt ? String(info.takenAt) : '';
+          const actualTakenMs = tsToMs(actualTakenRaw);
+          const retakeTs = Number.isFinite(actualTakenMs) && Number.isFinite(fromMs) && actualTakenMs >= fromMs
+            ? actualTakenRaw
+            : ts;
+          const retakeMs = tsToMs(retakeTs);
+          const waitSecs = Number.isFinite(fromMs) && Number.isFinite(retakeMs)
+            ? Math.max(0, Math.round((retakeMs - fromMs) / 1000))
             : null;
           handoffs.push({
             kind: 'retake',
@@ -294,9 +300,9 @@ export function analyzeChatHandoffs(snapshots) {
             to: info.uuid,
             toName: info.name,
             toDept: info.dept,
-            at: ts,
-            atIso: snap.iso || null,
-            day,
+            at: retakeTs,
+            atIso: Number.isFinite(retakeMs) ? new Date(retakeMs).toISOString() : snap.iso || null,
+            day: String(retakeTs || '').slice(0, 10) || day,
             waitSecs,
             sameOperator: st.lastOwner === info.uuid,
           });
@@ -327,6 +333,7 @@ export function analyzeChatHandoffs(snapshots) {
         st.lastOwnerName = info.name;
         st.lastOwnerDept = info.dept;
         st.inQueueSince = null;
+        st.queueMisses = 0;
       } else if (st.state === 'active') {
         if (st.owner && st.owner !== info.uuid) {
           handoffs.push({
@@ -380,6 +387,7 @@ export function analyzeChatHandoffs(snapshots) {
         st.inQueueSince = null;
       }
       st.seenTs = ts;
+      st.queueMisses = 0;
     }
 
     /* ---------- 3) Пропавшие из активных списков и очереди ---------- */
@@ -395,11 +403,19 @@ export function analyzeChatHandoffs(snapshots) {
         st.lastOwnerDept = null;
         st.inQueueSince = null;
       } else if (st.state === 'queue') {
-        st.state = 'closed';
-        st.lastOwner = null;
-        st.lastOwnerName = null;
-        st.lastOwnerDept = null;
-        st.inQueueSince = null;
+        // Один пропущенный срез (например, чат не попал в очередь из-за
+        // неполного ответа API, а уже на следующем срезе он у другого
+        // оператора) не сбрасываем состояние очереди — иначе теряется
+        // событие retake. Закрываем только после двух пропусков подряд.
+        st.queueMisses = (st.queueMisses || 0) + 1;
+        if (st.queueMisses >= 2) {
+          st.state = 'closed';
+          st.lastOwner = null;
+          st.lastOwnerName = null;
+          st.lastOwnerDept = null;
+          st.inQueueSince = null;
+          st.queueMisses = 0;
+        }
       }
     }
   }
