@@ -114,9 +114,11 @@ export function StatCard({
 }) {
   const goodUp = delta?.goodWhenUp ?? true;
   const isGood = delta ? (delta.value >= 0 ? goodUp : !goodUp) : true;
-  const stickerNode = sticker ? (
-    <span className="stat-sticker" aria-hidden="true">
-      <span className="stat-sticker-glyph">{sticker}</span>
+  const stickerNode = sticker && Icon ? (
+    <span className="stat-sticker" aria-hidden="true" style={{ color }}>
+      <span className="stat-sticker-glyph">
+        <Icon strokeWidth={1.4} />
+      </span>
     </span>
   ) : null;
   const inner = (
@@ -127,7 +129,11 @@ export function StatCard({
           {help ? <HelpTip text={help} /> : null}
         </span>
         {Icon ? (
-          <span className="stat-icon" style={{ color, background: `${color}1f` }}>
+          <span
+            className={`stat-icon ${stickerNode ? 'is-sticker-source' : ''}`}
+            style={{ color, background: `${color}1f` }}
+            aria-hidden={stickerNode ? 'true' : undefined}
+          >
             <Icon size={18} strokeWidth={2} />
           </span>
         ) : null}

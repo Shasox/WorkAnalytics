@@ -2532,7 +2532,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       label: 'Завершено',
       value: totals.completed || 0,
       icon: CheckCircle2,
-      sticker: '✅',
+      sticker: true,
       help: 'Количество закрытых чатов',
       detailKey: 'closed',
       compareKey: 'completed',
