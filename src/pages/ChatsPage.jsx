@@ -626,24 +626,116 @@ function calcTimeMetric(list, key, target = null) {
   return { count: values.length, avg, median, max: sorted[sorted.length - 1], met, pct };
 }
 
+function GroupSelect({ value, groups, onChange, ariaLabel = 'Группа' }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleOutside = (event) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target)) {
+        setOpen(false);
+        setQuery('');
+      }
+    };
+    const handleKey = (event) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        setQuery('');
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('click', handleOutside);
+    document.addEventListener('touchstart', handleOutside, { passive: true });
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('click', handleOutside);
+      document.removeEventListener('touchstart', handleOutside, { passive: true });
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [open]);
+
+  const options = useMemo(
+    () => [{ value: '', label: 'Все группы' }, ...(groups || []).map((g) => ({ value: g, label: g }))],
+    [groups],
+  );
+  const selectedLabel = value || 'Все группы';
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? options.filter((opt) => opt.label.toLowerCase().includes(q))
+    : options;
+  const choose = (next) => {
+    onChange(next);
+    setOpen(false);
+    setQuery('');
+  };
+
+  return (
+    <div className="combobox combobox-single" ref={wrapRef}>
+      <input
+        type="text"
+        className="select combobox-input"
+        value={open ? query : selectedLabel}
+        placeholder={open ? 'Поиск по группе…' : 'Все группы'}
+        title={selectedLabel}
+        role="combobox"
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        aria-autocomplete="list"
+        autoComplete="off"
+        onFocus={() => { setOpen(true); setQuery(''); }}
+        onClick={() => { setOpen(true); setQuery(''); }}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setOpen(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            if (filtered.length === 1) choose(filtered[0].value);
+          }
+        }}
+      />
+      {open ? (
+        <div className="combobox-list" role="listbox">
+          {filtered.length ? filtered.map((opt) => {
+            const checked = (value || '') === opt.value;
+            return (
+              <button
+                type="button"
+                key={opt.value || '__all__'}
+                className={`combobox-option combobox-option-multi ${checked ? 'is-selected' : ''}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => choose(opt.value)}
+              >
+                <span className={`combobox-check ${checked ? 'is-checked' : ''}`}>✓</span>
+                <span>{opt.label}</span>
+              </button>
+            );
+          }) : (
+            <div className="combobox-empty">Ничего не найдено</div>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function ScopeSelects({
   group, selectedEmployees, groups, employees, onGroupChange, onEmployeesChange,
 }) {
   return (
     <>
-      <label className="select-wrap select-wrap-compact scope-group-select">
-        <select
-          className="select"
+      <div className="select-wrap select-wrap-compact scope-group-select">
+        <GroupSelect
           value={group}
-          onChange={(e) => onGroupChange(e.target.value)}
-          aria-label="Группа"
-        >
-          <option value="">Все группы</option>
-          {groups.map((g) => (
-            <option key={g} value={g}>{g}</option>
-          ))}
-        </select>
-      </label>
+          groups={groups}
+          onChange={onGroupChange}
+          ariaLabel="Группа"
+        />
+      </div>
       <div className="select-wrap select-wrap-compact scope-employee-select">
         <EmployeeMultiSelect
           values={selectedEmployees}

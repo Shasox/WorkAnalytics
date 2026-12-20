@@ -2543,11 +2543,22 @@ h1, h2, h3, p {
 }
 
 /* Компактные фильтры «Группа»/«Сотрудник» в «Чатах» */
-.scope-group-select .select {
+.scope-group-select {
   width: 148px;
   min-width: 0;
-  max-width: 148px;
-  padding: 7px 24px 7px 9px;
+}
+
+.scope-group-select .combobox {
+  width: 100%;
+  min-width: 0;
+}
+
+.scope-group-select .select,
+.scope-group-select .combobox-input {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  padding: 7px 10px 7px 9px;
   font-size: 11.5px;
 }
 
@@ -2563,6 +2574,7 @@ h1, h2, h3, p {
 
 .scope-employee-select .combobox-input {
   width: 100%;
+  min-width: 0;
   padding: 7px 8px 7px 9px;
   font-size: 11.5px;
 }
