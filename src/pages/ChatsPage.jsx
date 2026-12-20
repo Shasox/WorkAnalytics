@@ -1943,18 +1943,56 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     };
   }, [operatorRows]);
 
-  const topOperators = useMemo(() => {
-    if (topMode === 'workload') {
-      return [...operatorRows]
-        .sort((a, b) => (b.stat.avgWork || 0) - (a.stat.avgWork || 0) || b.stat.maxWork - a.stat.maxWork)
-        .slice(0, TOP_LIMIT)
-        .map((o) => ({ name: o.op, value: Number((o.stat.avgWork || 0).toFixed(2)) }));
+  // «Топ операторов → Завершено»: общий срез по числу завершённых чатов на
+  // сотрудника за выбранный период (сумма дневных максимумов row.c по дням
+  // диапазона с учётом группы/сотрудников), а не только последний день.
+  const topCompletedOperators = useMemo(() => {
+    const byDay = new Map();
+    for (const snap of scopedSnapshots) {
+      const dayKey = snap?.day || '';
+      if (!dayKey) continue;
+      let dayMap = byDay.get(dayKey);
+      if (!dayMap) {
+        dayMap = new Map();
+        byDay.set(dayKey, dayMap);
+      }
+      for (const row of snap.rows || []) {
+        const key = String(row.op || row.uuid || '').trim();
+        if (!key) continue;
+        const val = Number(row.c) || 0;
+        const prev = dayMap.get(key);
+        if (!prev || val > prev.value) dayMap.set(key, { name: row.op || key, value: val });
+      }
     }
-    return [...latestRows]
-      .sort((a, b) => b.c - a.c || b.a - a.a)
+    const totals = new Map();
+    for (const dayMap of byDay.values()) {
+      for (const [key, entry] of dayMap) {
+        const prev = totals.get(key);
+        if (prev) prev.value += entry.value;
+        else totals.set(key, { name: entry.name, value: entry.value });
+      }
+    }
+    return [...totals.values()]
+      .sort((a, b) => b.value - a.value || String(a.name).localeCompare(String(b.name), 'ru'))
       .slice(0, TOP_LIMIT)
-      .map((o) => ({ name: o.op, value: o.c }));
-  }, [latestRows, operatorRows, topMode]);
+      .map((entry) => ({ name: entry.name, value: entry.value }));
+  }, [scopedSnapshots]);
+
+  // «Топ операторов → Ср. в работе»: среднее число чатов «В работе» по живым
+  // фоновым срезам за период (operatorDay). Сотрудники без живых срезов
+  // (только события передач/возвратов, без polls) на график не попадают.
+  const topWorkloadOperators = useMemo(() => {
+    return (operatorDay || [])
+      .filter((entry) => Number(entry.polls) > 0 && Number.isFinite(Number(entry.avgWork)))
+      .sort((a, b) => (b.avgWork || 0) - (a.avgWork || 0) || (b.maxWork || 0) - (a.maxWork || 0))
+      .slice(0, TOP_LIMIT)
+      .map((entry) => ({
+        name: entry.op || entry.key,
+        value: Number((entry.avgWork || 0).toFixed(2)),
+      }));
+  }, [operatorDay]);
+
+  const topOperators = topMode === 'workload' ? topWorkloadOperators : topCompletedOperators;
 
   const handoffCounts = useMemo(() => {
     const counts = { all: scopedHandoffs.length, return: 0, retake: 0, transfer: 0, resume: 0 };
@@ -3078,8 +3116,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                 latestRows.length === 0
                   ? 'Нет сотрудников по выбранным фильтрам или все они вне смены.'
                   : topMode === 'workload'
-                    ? 'Живые срезы за этот период ещё не накоплены.'
-                    : 'Нет операторов'
+                    ? 'Живые срезы за этот период ещё не накоплены — нет фоновых данных для расчёта среднего числа чатов «В работе».'
+                    : 'За выбранный период нет завершённых чатов у операторов.'
               }
             />
           ) : (
