@@ -49,9 +49,12 @@ export const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
 // для каждого активного сотрудника сохраняются проблемные чаты по чатовым
 // показателям (solution/iteration/reaction/iterations/resumed/escalation);
 // 8 — группы 2-й линии («ЭДО и БП», «Интеграционные решения», агрегат
-// «2л ЭДО и БП») считаются по таймингам 2-й ступени.
+// «2л ЭДО и БП») считаются по таймингам 2-й ступени;
+// 9 — FG/CSAT считаются по всему KPI-снимку выбранной группы/пяти групп 1л ЭДО
+// (все сотрудники с заполненной оценкой, как в месячном KPI Saby), без
+// пересчёта по активным в чатах дня; цель «Возобновлённых чатов» — ≤ 10%.
 // Снимки предыдущих версий игнорируются и пересоздаются при следующей сборке.
-export const MPSP_SCHEMA_VERSION = 8;
+export const MPSP_SCHEMA_VERSION = 9;
 export const PROBLEM_CHAT_KEYS = ['solution', 'iteration', 'reaction', 'iterations', 'resumed', 'escalation'];
 
 /** Пять групп 1-й линии ЭДО, участвующих в расчёте «1л ЭДО». */
@@ -899,18 +902,20 @@ export function computeMpspIndicators({
       },
     };
   });
-  // Сотрудник без данных о времени решения / итерации / реакции в выгрузке
-  // МПСП (например, работающий только в телефонии) в МПСП не учитывается:
-  // его FG/CSAT не входят в знаменатель, а сам он не попадает в детализацию.
+  // FG/CSAT — показатели месячного KPI-снимка Saby: в знаменатель входят все
+  // сотрудники выбранной группы (или пяти групп 1л ЭДО) с заполненной оценкой,
+  // без фильтра по активности в чатах конкретного дня. Иначе при усреднении по
+  // дням периода получается доля от случайного дневного среза, а не закрытый
+  // месячный KPI (например, сентябрь 1л ЭДО: 62 из 80 сотрудников, а не 41,4%).
+  // В детализации остаются сотрудники с чатовыми метриками за день и/или с
+  // заполненными FG/CSAT из KPI-снимка.
   const employees = allEmployeeRows.filter((row) => {
     const metrics = row.chat?.metrics || {};
-    return ['solution', 'iteration', 'reaction']
+    const hasChatMetrics = ['solution', 'iteration', 'reaction']
       .some((key) => (Number(metrics[key]?.count) || 0) > 0);
+    return hasChatMetrics || row.fg != null || row.csat != null;
   });
-  const activeEmployeeIds = new Set(employees.map((row) => (
-    row.id != null ? String(row.id) : `name:${row.name || ''}`
-  )));
-  const kpiEmployees = scopedKpiEmployees.filter((emp) => activeEmployeeIds.has(employeeKeyOf(emp)));
+  const kpiEmployees = scopedKpiEmployees;
   const kpiStats = allKpiEmployees ? summarizeKpiEmployees(kpiEmployees) : null;
   const escalationMet = scopeGroup
     ? [...escalatedAll].filter((id) => attribution.get(id)?.group === scopeGroup).length
@@ -1203,48 +1208,6 @@ function saveMpspSnapshot(snapshot) {
   return snapshot;
 }
 
-function totalFromIndicators(indicators) {
-  return round1((indicators || []).reduce(
-    (sum, ind) => sum + (Number(ind?.earnedExact) || Number(ind?.earned) || 0),
-    0,
-  ));
-}
-
-/**
- * Снимки schema 8, сохранённые до смены цели «Возобновлённых чатов» (было ≤ 5%,
- * стало ≤ 10%), пересчитываются под актуальную цель: факт (met/count) не
- * меняется, пересчитываются вклад, процент достижения и итог. Идемпотентно.
- */
-function migrateResumedTargetInScope(scope) {
-  if (!scope || !Array.isArray(scope.indicators)) return false;
-  const ind = scope.indicators.find((item) => item?.key === 'resumed');
-  if (!ind) return false;
-  const def = MPSP_INDICATOR_DEFS.find((item) => item.key === 'resumed');
-  if (!def) return false;
-  if (
-    Number(ind.targetPct) === def.targetPct
-    && ind.targetLabel === def.targetLabel
-    && Number(ind.weight) === def.weight
-  ) {
-    return false;
-  }
-  Object.assign(ind, buildTargetRatioIndicator(def, {
-    count: Number(ind.count) || 0,
-    met: Number(ind.met) || 0,
-  }));
-  scope.total = totalFromIndicators(scope.indicators);
-  return true;
-}
-
-function migrateResumedTarget(snapshot) {
-  let changed = migrateResumedTargetInScope(snapshot);
-  for (const group of Object.values(snapshot?.groups || {})) {
-    if (migrateResumedTargetInScope(group)) changed = true;
-  }
-  if (changed) snapshot.total = totalFromIndicators(snapshot.indicators);
-  return changed;
-}
-
 /**
  * Гарантирует наличие зафиксированных снимков МПСП для всех закрытых дней
  * линии. Уже существующие файлы не перезаписываются. Если KPI-снимка ещё нет,
@@ -1256,14 +1219,6 @@ export function ensureMpspSnapshots({
   employeeGroups = [], warnings = [], now = new Date(),
 }) {
   const existing = loadMpspSnapshots();
-  // Цель «Возобновлённых чатов» изменена на ≤ 10% — пересчитываем вклад в уже
-  // сохранённых снимках (факт met/count остаётся прежним).
-  for (const [day, snap] of existing) {
-    if (migrateResumedTarget(snap)) {
-      saveMpspSnapshot(snap);
-      existing.set(day, snap);
-    }
-  }
   // Показатели зафиксированных снимков не перезаписываем, но эвристику
   // покрытия дня для календаря пересчитываем по актуальным таймингам.
   for (const [day, snap] of existing) {
