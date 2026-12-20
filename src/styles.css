@@ -2544,7 +2544,7 @@ h1, h2, h3, p {
 
 /* Компактные фильтры «Группа»/«Сотрудник» в «Чатах» */
 .scope-group-select {
-  width: 148px;
+  width: 190px;
   min-width: 0;
 }
 
@@ -2563,7 +2563,7 @@ h1, h2, h3, p {
 }
 
 .scope-employee-select {
-  width: 134px;
+  width: 190px;
   min-width: 0;
 }
 
@@ -3585,7 +3585,7 @@ h1, h2, h3, p {
 
 .report-filters {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(270px, 1.25fr);
   gap: 10px;
 }
 
@@ -3844,7 +3844,9 @@ h1, h2, h3, p {
 }
 
 .employees-group-select {
-  min-width: 200px;
+  width: 300px;
+  min-width: 300px;
+  max-width: 100%;
 }
 
 .emp-modal-backdrop {
@@ -6744,7 +6746,8 @@ h1, h2, h3, p {
 }
 
 .time-detail-filters .combobox {
-  min-width: 190px;
+  width: 220px;
+  min-width: 220px;
 }
 
 .time-detail-search-wrap {
@@ -7572,12 +7575,15 @@ h1, h2, h3, p {
 }
 
 .mpsp-group-select {
-  min-width: 215px;
+  width: 285px;
+  min-width: 285px;
+  max-width: 100%;
 }
 
 .mpsp-group-select .select {
-  min-width: 195px;
-  max-width: 290px;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
 }
 
 .mpsp-detail {
@@ -9460,8 +9466,15 @@ h1, h2, h3, p {
 }
 
 .absence-group-select {
-  min-width: 190px;
-  max-width: 270px;
+  width: 285px;
+  min-width: 285px;
+  max-width: 100%;
+}
+
+.absence-group-select .select {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
 }
 
 .absence-period-select {
