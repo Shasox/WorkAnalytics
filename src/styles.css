@@ -9995,11 +9995,9 @@ h1, h2, h3, p {
   align-items: stretch;
   align-content: start;
   gap: var(--mpsp-detail-gap);
-  max-height: calc(var(--mpsp-detail-card-h) * 2 + var(--mpsp-detail-gap));
-  overflow-y: auto;
-  padding-right: 4px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(124, 140, 255, 0.36) transparent;
+  max-height: none;
+  overflow-y: visible;
+  padding-right: 0;
 }
 
 .mpsp-detail-list::-webkit-scrollbar {
@@ -10073,7 +10071,7 @@ h1, h2, h3, p {
 @media (max-width: 720px) {
   .mpsp-detail-list {
     grid-template-columns: 1fr;
-    max-height: calc(var(--mpsp-detail-card-h) * 4 + var(--mpsp-detail-gap) * 3);
+    max-height: none;
   }
 }
 
