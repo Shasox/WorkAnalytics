@@ -115,7 +115,9 @@ export function StatCard({
   const goodUp = delta?.goodWhenUp ?? true;
   const isGood = delta ? (delta.value >= 0 ? goodUp : !goodUp) : true;
   const stickerNode = sticker ? (
-    <span className="stat-sticker" aria-hidden="true">{sticker}</span>
+    <span className="stat-sticker" aria-hidden="true">
+      <span className="stat-sticker-glyph">{sticker}</span>
+    </span>
   ) : null;
   const inner = (
     <>
