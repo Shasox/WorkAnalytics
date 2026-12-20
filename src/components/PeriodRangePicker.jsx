@@ -86,6 +86,7 @@ export default function PeriodRangePicker({
   statusOf = () => 'full',
   statusLabels = DEFAULT_LABELS,
   legend = null,
+  showLabel = true,
   dialogLabel = 'Выбор периода',
   presets = [
     { kind: 'day', label: 'День', title: 'Последний закрытый день' },
@@ -175,7 +176,7 @@ export default function PeriodRangePicker({
 
   return (
     <div className="mpsp-period-picker" ref={wrapRef}>
-      <span className="select-label">Период</span>
+      {showLabel ? <span className="select-label">Период</span> : null}
       <button
         type="button"
         className={`mpsp-period-btn ${open ? 'is-open' : ''}`}

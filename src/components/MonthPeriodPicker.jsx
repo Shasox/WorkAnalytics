@@ -33,6 +33,7 @@ export default function MonthPeriodPicker({
   value,
   periods = [],
   onChange,
+  showLabel = true,
   dialogLabel = 'Выбор периода отсутствий',
 }) {
   const selected = periods.find((p) => p.key === value) || periods.at(-1) || null;
@@ -73,7 +74,7 @@ export default function MonthPeriodPicker({
 
   return (
     <div className="mpsp-period-picker month-period-picker" ref={wrapRef}>
-      <span className="select-label">Период</span>
+      {showLabel ? <span className="select-label">Период</span> : null}
       <button
         type="button"
         className={`mpsp-period-btn ${open ? 'is-open' : ''}`}

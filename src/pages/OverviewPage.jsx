@@ -21,6 +21,7 @@ import {
   CheckCircle2,
   Clock,
   MessageSquare,
+  RotateCcw,
   X,
 } from 'lucide-react';
 import {
@@ -1037,6 +1038,18 @@ export default function OverviewPage({ dataset, onNavigate }) {
   const chatSnapshots = activeLineData.snapshots || [];
   const latestSnap = activeChatLineKey ? (chatSnapshots.at(-1) || null) : null;
   const chatTotals = latestSnap?.totals || null;
+  const chatResumedCount = useMemo(() => {
+    if (!activeChatLineKey || !latestSnap?.day) return null;
+    const ids = new Set();
+    for (const timing of activeLineData.chatTimings || []) {
+      if (!timing?.resumed) continue;
+      const rawTs = timing.sessionStartRaw || timing.takenAt || timing.closedAt || timing.lastMessageAt || '';
+      const day = timing.day || String(rawTs).slice(0, 10);
+      if (day !== latestSnap.day) continue;
+      ids.add(String(timing.id || rawTs));
+    }
+    return ids.size;
+  }, [activeChatLineKey, latestSnap, activeLineData]);
 
   // МПСП: снимки закрытых дней; период может включать несколько дней —
   // итог и показатели усредняются только по дням, где есть данные.
@@ -1177,6 +1190,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
     { key: 'inProgress', value: chatTotals?.inProgress, icon: Clock },
     { key: 'unanswered', value: chatTotals?.unanswered, icon: AlertTriangle },
     { key: 'completed', value: chatTotals?.completed, icon: CheckCircle2 },
+    { key: 'resumed', value: chatResumedCount, icon: RotateCcw },
   ];
 
   const absenceTiles = [
@@ -1238,11 +1252,10 @@ export default function OverviewPage({ dataset, onNavigate }) {
       <Card className="mpsp-card">
         <CardHeader
           title="МПСП"
-          subtitle={`Мульти-показательная система поддержки · ${activeLine.label}${mpspGroupOption ? ` · ${mpspGroupOption.label}` : ''}`}
+          subtitle="Мульти-показательная система поддержки"
           actions={
             <div className="mpsp-controls">
               <label className="select-wrap select-wrap-compact mpsp-group-select">
-                <span className="select-label">Группа</span>
                 <select
                   className="select"
                   value={mpspGroupOption?.value || ''}
@@ -1268,6 +1281,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
                 statusOf={(day) => coverageStatusOf(mpspDaysMap, day)}
                 statusLabels={MPSP_STATUS_LABELS}
                 legend={MPSP_CAL_LEGEND}
+                showLabel={false}
                 dialogLabel="Выбор периода МПСП"
               />
             </div>
@@ -1592,7 +1606,6 @@ export default function OverviewPage({ dataset, onNavigate }) {
           actions={
             <div className="absence-controls">
               <label className="select-wrap select-wrap-compact absence-group-select">
-                <span className="select-label">Группа</span>
                 <select
                   className="select"
                   value={absenceGroupOption?.value || ''}
@@ -1609,6 +1622,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
                 value={activePeriodKey}
                 periods={periods}
                 onChange={(nextKey) => setPeriodKey(nextKey)}
+                showLabel={false}
               />
             </div>
           }
