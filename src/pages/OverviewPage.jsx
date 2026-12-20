@@ -1564,15 +1564,15 @@ export default function OverviewPage({ dataset, onNavigate }) {
               {chatTiles.map(({ key, value, icon: Icon }) => (
                 <div className="chat-tile" key={key}>
                   <span
-                    className="chat-tile-icon"
-                    style={{
-                      color: CHAT_METRICS[key].color,
-                      background: `${CHAT_METRICS[key].color}1f`,
-                    }}
+                    className="chat-tile-sticker"
+                    aria-hidden="true"
+                    style={{ color: CHAT_METRICS[key].color }}
                   >
-                    <Icon size={16} />
+                    <span className="chat-tile-sticker-glyph">
+                      <Icon strokeWidth={1.4} />
+                    </span>
                   </span>
-                  <div>
+                  <div className="chat-tile-content">
                     <div className="chat-tile-value">{value != null ? fmtNum(value) : '—'}</div>
                     <div className="chat-tile-label">{CHAT_METRICS[key].label}</div>
                   </div>

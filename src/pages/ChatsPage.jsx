@@ -2495,6 +2495,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       label: 'Новые (очередь)',
       value: totals.new || 0,
       icon: MessageSquare,
+      sticker: true,
       help: 'Чаты, которые созданы впервые или возвращены в очередь и ещё не взяты в работу сотрудником',
       detailKey: 'new',
       compareKey: 'new',
@@ -2504,6 +2505,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       label: 'В работе',
       value: totals.inProgress || 0,
       icon: Clock,
+      sticker: true,
       help: 'Количество чатов, которые назначены на сотрудников',
       detailKey: 'in_progress',
       compareKey: 'inProgress',
@@ -2513,6 +2515,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       label: 'Неотвеченные',
       value: totals.unanswered || 0,
       icon: AlertTriangle,
+      sticker: true,
       hint: totals.overdue ? `просрочено: ${fmtNum(totals.overdue)}` : undefined,
       help: 'Количество чатов, в которых клиент ждёт нашего ответа',
       detailKey: 'unanswered',
@@ -2523,6 +2526,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       label: 'Отвеченные',
       value: totals.answered || 0,
       icon: MessageCircle,
+      sticker: true,
       help: 'Количество чатов, в которых мы дали ответ клиенту',
       detailKey: 'answered',
       compareKey: 'answered',
@@ -2542,6 +2546,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       label: 'Возобновлённые',
       value: resumedChatsCount,
       icon: RotateCcw,
+      sticker: true,
       help: 'Количество чатов с повторными сессиями (возобновлениями) за выбранный период. Клик открывает детализацию чатов с фильтром «Возобновлено».',
       detailKey: 'resumed',
       compareKey: 'resumed',
@@ -3398,6 +3403,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           label="Время реакции"
           value={fmtDuration(timeMetrics.reaction.avg)}
           icon={Clock}
+          sticker
           color="#60a5fa"
           hint={
             timeMetrics.reaction.count
@@ -3428,6 +3434,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               : 'Нет данных о количестве итераций за период'
           }
           icon={RotateCcw}
+          sticker
           color="#fbbf24"
           hint={
             timeMetrics.iteration.count
@@ -3458,6 +3465,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               : 'Нет данных о времени ответа клиента за период'
           }
           icon={CheckCircle2}
+          sticker
           color="#34d399"
           hint={
             timeMetrics.solution.count
