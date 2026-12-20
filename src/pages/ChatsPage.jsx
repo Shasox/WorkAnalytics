@@ -478,6 +478,7 @@ function EmployeeMultiSelect({ values, options, onChange }) {
         placeholder={open ? 'Поиск по имени…' : 'Все сотрудники'}
         title={values.length ? values.join(', ') : 'Все сотрудники'}
         role="combobox"
+        aria-label="Сотрудник"
         aria-expanded={open}
         aria-autocomplete="list"
         autoComplete="off"
@@ -631,11 +632,11 @@ function ScopeSelects({
   return (
     <>
       <label className="select-wrap select-wrap-compact scope-group-select">
-        <span className="select-label">Группа</span>
         <select
           className="select"
           value={group}
           onChange={(e) => onGroupChange(e.target.value)}
+          aria-label="Группа"
         >
           <option value="">Все группы</option>
           {groups.map((g) => (
@@ -644,7 +645,6 @@ function ScopeSelects({
         </select>
       </label>
       <div className="select-wrap select-wrap-compact scope-employee-select">
-        <span className="select-label">Сотрудник</span>
         <EmployeeMultiSelect
           values={selectedEmployees}
           options={employees}
@@ -2523,6 +2523,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               onEmployeesChange={setSelectedEmployees}
             />
             <div className="dynamics-chip-row">
+            <div className="dynamics-chip-metrics">
             {CHAT_METRIC_KEYS.map((key) => {
               const active = metrics.includes(key);
               const meta = CHAT_METRICS[key];
@@ -2543,6 +2544,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                 </button>
               );
             })}
+            </div>
             <div className="dynamics-chip-controls">
               <div
                 className="chart-zoom-controls"
@@ -2877,11 +2879,11 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
         />
         <div className="scope-filters detail-filters">
           <label className="select-wrap select-wrap-compact">
-            <span className="select-label">Статус</span>
             <select
               className="select"
               value={detailStatus}
               onChange={(e) => setDetailStatus(e.target.value)}
+              aria-label="Статус"
             >
               {DETAIL_STATUSES.map((s) => (
                 <option key={s.key} value={s.key}>{s.label}</option>
