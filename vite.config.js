@@ -19,16 +19,15 @@ const REPORTS_DIR = path.join(ROOT, 'data', 'reports');
 // Вернуть 5 минут: 5 * 60 * 1000.
 const CHATS_INTERVAL_MS = 60 * 1000;
 const CHATS_INITIAL_DELAY_MS = 4000;
-// Фоновый сбор чатов приостановлен по просьбе пользователя (на ночь): таймер не запускается,
-// ручной опрос из UI тоже отключён. Чтобы возобновить, поставить true и перезапустить dev-сервер.
-const CHATS_BACKGROUND_ENABLED = false;
+// Фоновый сбор чатов включён: первый срез через 4 секунды после старта dev-сервера,
+// далее с интервалом CHATS_INTERVAL_MS. Чтобы приостановить, поставить false и перезапустить dev-сервер.
+const CHATS_BACKGROUND_ENABLED = true;
 // Автоматическая выгрузка отсутствий/реестра/графика из Saby: при старте dev-сервера
 // проверяем последний успешный запуск и запускаем синхронизацию, если прошло больше
 // SABY_AUTO_INTERVAL_MS (текущий месяц + отсутствующие месяцы последних трёх).
 const SABY_AUTO_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const SABY_AUTO_INITIAL_DELAY_MS = 5000;
-// Автоматическая фоновая выгрузка из Saby приостановлена (на ночь).
-const SABY_BACKGROUND_ENABLED = false;
+const SABY_BACKGROUND_ENABLED = true;
 
 const SABY_JOB = globalThis.__workpulseSabyJob || (globalThis.__workpulseSabyJob = {
   running: false,
