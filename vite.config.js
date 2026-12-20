@@ -20,15 +20,14 @@ const REPORTS_DIR = path.join(ROOT, 'data', 'reports');
 // Вернуть 5 минут: 5 * 60 * 1000.
 const CHATS_INTERVAL_MS = 60 * 1000;
 const CHATS_INITIAL_DELAY_MS = 4000;
-// Фоновый сбор чатов включён: первый срез через 4 секунды после старта dev-сервера,
-// далее с интервалом CHATS_INTERVAL_MS. Чтобы приостановить, поставить false и перезапустить dev-сервер.
-const CHATS_BACKGROUND_ENABLED = true;
-// Автоматическая выгрузка отсутствий/реестра/графика из Saby: при старте dev-сервера
-// проверяем последний успешный запуск и запускаем синхронизацию, если прошло больше
-// SABY_AUTO_INTERVAL_MS (текущий месяц + отсутствующие месяцы последних трёх).
+// Фоновый сбор чатов остановлен по просьбе пользователя. Чтобы включить обратно,
+// поставить true и перезапустить dev-сервер (интервал CHATS_INTERVAL_MS).
+const CHATS_BACKGROUND_ENABLED = false;
+// Автоматическая выгрузка отсутствий/реестра/графика из Saby остановлена по просьбе
+// пользователя. Ручной запуск: кнопка обновления / npm run saby:sync.
 const SABY_AUTO_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const SABY_AUTO_INITIAL_DELAY_MS = 5000;
-const SABY_BACKGROUND_ENABLED = true;
+const SABY_BACKGROUND_ENABLED = false;
 
 const SABY_JOB = globalThis.__workpulseSabyJob || (globalThis.__workpulseSabyJob = {
   running: false,
