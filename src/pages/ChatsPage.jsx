@@ -63,6 +63,12 @@ import {
 const DEFAULT_METRICS = ['new', 'inProgress', 'unanswered', 'answered'];
 const CLOSED_DAY_KPI_KEYS = ['completed', 'resumed'];
 const TOP_LIMIT = 10;
+// Постраничный вывод тяжёлых таблиц: за длинный период в них тысячи строк,
+// поэтому в DOM рендерим первые N и догружаем по кнопке «Показать ещё».
+const DETAIL_VISIBLE_INITIAL = 100;
+const DETAIL_VISIBLE_STEP = 200;
+const TIME_VISIBLE_INITIAL = 100;
+const TIME_VISIBLE_STEP = 200;
 
 function mskTodayDay() {
   return new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -879,6 +885,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const [timeFilters, setTimeFilters] = usePersistentState('chats.timeFilters', { reaction: '', iteration: '', solution: '' });
   const [timeEmployeeFilter, setTimeEmployeeFilter] = usePersistentState('chats.timeEmployeeFilter', []);
   const [timeChatQuery, setTimeChatQuery] = usePersistentState('chats.timeChatQuery', '');
+  const [detailVisibleLimit, setDetailVisibleLimit] = useState(DETAIL_VISIBLE_INITIAL);
+  const [timeVisibleLimit, setTimeVisibleLimit] = useState(TIME_VISIBLE_INITIAL);
   const [chartZoom, setChartZoom] = useState(1);
   const [chartPan, setChartPan] = useState(0.5);
   const [chartPanning, setChartPanning] = useState(false);
@@ -959,6 +967,14 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   // «Динамика показателей» продолжает показывать исторические метрики
   // («Новые», «В работе», «Неотвеченные», «Отвеченные» и др.) по срезам.
   const isClosedDay = rangeEnd < mskTodayDay();
+
+  useEffect(() => {
+    setDetailVisibleLimit(DETAIL_VISIBLE_INITIAL);
+  }, [rangeStart, rangeEnd, group, selectedEmployees, detailStatus, effectiveLineKey]);
+
+  useEffect(() => {
+    setTimeVisibleLimit(TIME_VISIBLE_INITIAL);
+  }, [rangeStart, rangeEnd, group, selectedEmployees, timeFilters, timeEmployeeFilter, timeChatQuery, effectiveLineKey]);
 
   const rangeLabel = isSingleDay ? fmtDayLabel(rangeStart) : fmtRange(rangeStart, rangeEnd);
 
@@ -1211,6 +1227,22 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const latestRows = latestSnap?.rows || [];
   const totals = latestSnap?.totals || null;
 
+  // «Завершено» за выбранный период: для одного дня — итог последнего среза,
+  // для многодневного диапазона — сумма дневных максимумов completed (как в
+  // сравнении с прошлым периодом), чтобы карточка не показывала только последний день.
+  const completedForRange = useMemo(() => {
+    if (rangeDays <= 1) return Number(latestSnap?.totals?.completed) || 0;
+    const byDay = new Map();
+    for (const snap of scopedSnapshots) {
+      const val = Number(snap?.totals?.completed) || 0;
+      const prev = byDay.get(snap.day);
+      if (prev == null || val > prev) byDay.set(snap.day, val);
+    }
+    let sum = 0;
+    for (const val of byDay.values()) sum += val;
+    return sum;
+  }, [rangeDays, latestSnap, scopedSnapshots]);
+
   const timingScopeMatches = (t) => {
     if (!group && selectedEmployees.length === 0) return true;
     const g = resolveLineGroup(t.operatorDept || nameToGroup.get(t.operatorName) || '');
@@ -1228,59 +1260,58 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     return { start: prevStart, end: prevEnd, label: prevDateLabel, days: rangeDays };
   }, [rangeStart, rangeDays]);
 
-  // Сравнение KPI с прошлым днём/периодом.
-  // Для закрытого дня/периода берём итоги предыдущего дня (или периода той же
-  // длины): «Завершено» — по последним срезам/максимуму за день, «Возобновлённые»
-  // — по таймингам. Для текущего (незакрытого) дня — ближайший по времени живой
-  // срез прошлого дня в то же время (±5 минут), без усреднения по окну. Если в
-  // прошлом дне в это время нет живого среза (день начали собирать позже, был
-  // перерыв или покрытие неполное), не показываем «нет данных»: оцениваем состояние
-  // по событиям чатов (buildEventTimelineSnapshots на 5-минутной сетке) или, если
-  // таймингов нет, берём ближайший доступный срез прошлого дня.
-  const prevDayComparison = useMemo(() => {
-    if (isClosedDay) {
-      const { start: prevStart, end: prevEnd, label: prevDateLabel, days } = prevRangeInfo;
-      const prevSnaps = (snapshots || []).filter((snap) => snap?.day >= prevStart && snap.day <= prevEnd);
-      const inPrevRange = (t) => {
-        const day = t.day || String(t.closedAt || t.takenAt || t.createdAt || '').slice(0, 10);
-        return day >= prevStart && day <= prevEnd;
-      };
-      const prevResumedTimings = chatTimings.filter((t) => (
-        t.resumed && inPrevRange(t) && timingScopeMatches(t)
-      ));
-      const hasPrevTimings = chatTimings.some((t) => inPrevRange(t) && timingScopeMatches(t));
-      if (!prevSnaps.length && !prevResumedTimings.length && !hasPrevTimings) {
-        return {
-          available: false,
-          mode: 'closed-period',
-          days,
-          prevDay: prevEnd,
-          prevDateLabel,
-          totals: {},
-        };
-      }
-      const completedByDay = new Map();
-      for (const snap of prevSnaps) {
-        const scoped = applyScopeToSnapshot(snap);
-        const val = Number(scoped?.totals?.completed) || 0;
-        completedByDay.set(snap.day, Math.max(completedByDay.get(snap.day) ?? 0, val));
-      }
-      let completed = 0;
-      for (const val of completedByDay.values()) completed += val;
-      const resumedIds = new Set();
-      for (const t of prevResumedTimings) {
-        const rawTs = t.sessionStartRaw || t.takenAt || t.closedAt || t.lastMessageAt || '';
-        resumedIds.add(String(t.id || rawTs));
-      }
+  // Сравнение KPI с прошлым периодом (для закрытого дня и любого многодневного
+  // диапазона): предыдущий период той же длины перед rangeStart; «Завершено» —
+  // сумма максимумов за день, «Возобновлённые» — уникальные чаты по таймингам.
+  const prevPeriodComparison = useMemo(() => {
+    const { start: prevStart, end: prevEnd, label: prevDateLabel, days } = prevRangeInfo;
+    const prevSnaps = (snapshots || []).filter((snap) => snap?.day >= prevStart && snap.day <= prevEnd);
+    const inPrevRange = (t) => {
+      const day = t.day || String(t.closedAt || t.takenAt || t.createdAt || '').slice(0, 10);
+      return day >= prevStart && day <= prevEnd;
+    };
+    const prevResumedTimings = chatTimings.filter((t) => (
+      t.resumed && inPrevRange(t) && timingScopeMatches(t)
+    ));
+    const hasPrevTimings = chatTimings.some((t) => inPrevRange(t) && timingScopeMatches(t));
+    if (!prevSnaps.length && !prevResumedTimings.length && !hasPrevTimings) {
       return {
-        available: true,
+        available: false,
         mode: 'closed-period',
         days,
         prevDay: prevEnd,
         prevDateLabel,
-        totals: { completed, resumed: resumedIds.size },
+        totals: {},
       };
     }
+    const completedByDay = new Map();
+    for (const snap of prevSnaps) {
+      const scoped = applyScopeToSnapshot(snap);
+      const val = Number(scoped?.totals?.completed) || 0;
+      completedByDay.set(snap.day, Math.max(completedByDay.get(snap.day) ?? 0, val));
+    }
+    let completed = 0;
+    for (const val of completedByDay.values()) completed += val;
+    const resumedIds = new Set();
+    for (const t of prevResumedTimings) {
+      const rawTs = t.sessionStartRaw || t.takenAt || t.closedAt || t.lastMessageAt || '';
+      resumedIds.add(String(t.id || rawTs));
+    }
+    return {
+      available: true,
+      mode: 'closed-period',
+      days,
+      prevDay: prevEnd,
+      prevDateLabel,
+      totals: { completed, resumed: resumedIds.size },
+    };
+  }, [snapshots, chatTimings, group, selectedEmployees, nameToGroup, prevRangeInfo]);
+
+  // Текущий (незакрытый) день: сравнение с прошлым днём в то же время (±5 минут):
+  // ближайший живой срез прошлого дня; если его нет — оценка по событиям чатов
+  // (buildEventTimelineSnapshots с шагом 5 минут) или ближайший доступный срез.
+  const prevDayComparison = useMemo(() => {
+    if (isClosedDay) return prevPeriodComparison;
     if (!latestSnap) return null;
     const curMoment = parseSnapshotMoment(latestSnap);
     if (!curMoment) return null;
@@ -1396,7 +1427,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       prevDateLabel,
       timeLabel: curMoment.timeLabel,
     };
-  }, [isClosedDay, snapshots, latestSnap, group, selectedEmployees, nameToGroup, chatTimings, prevRangeInfo]);
+  }, [isClosedDay, prevPeriodComparison, snapshots, latestSnap, group, selectedEmployees, nameToGroup, chatTimings]);
 
   const scopedTimings = useMemo(() => chatTimings.filter((t) => {
     const day = t.day || String(t.closedAt || t.takenAt || t.createdAt || '').slice(0, 10);
@@ -1826,6 +1857,10 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       return true;
     });
   }, [scopedTimings, timeFilters, timeEmployeeFilter, timeChatQuery]);
+  const timeFilteredVisible = useMemo(
+    () => timeFiltered.slice(0, timeVisibleLimit),
+    [timeFiltered, timeVisibleLimit],
+  );
 
   const scopedLiveSnapshots = useMemo(
     () => scopedSnapshots.filter((s) => s.source === 'live'),
@@ -1949,22 +1984,53 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const detailItemsAll = useMemo(() => {
     if (!latestSnap) return [];
     const items = [];
-    const snapHasDetailLists = Boolean(
-      (latestSnap.queueChats || []).length
-      || (latestSnap.rows || []).some((row) => (
+    const snapHasDetailLists = (snap) => Boolean(
+      (snap?.queueChats || []).length
+      || (snap?.rows || []).some((row) => (
         (row?.chatDetails?.length || 0) > 0 || (row?.closedChats?.length || 0) > 0
       )),
     );
-    const useTimingsForDetail = scopedTimings.length > 0 && (
-      latestSnap.source === 'upload' || !snapHasDetailLists
-    );
-    if (useTimingsForDetail) {
-      // Историческая загрузка или исторический живой срез без списков чатов:
-      // «Детализация по времени» и «Детализация чатов» строятся из одних и тех
-      // же таймингов выбранной линии/периода, поэтому таблица чатов не пустеет
-      // и поддерживает статусы/возобновления.
+    const baseFromRow = (row) => ({
+      operatorUuid: row.uuid || null,
+      operatorName: row.op,
+      operatorDept: row.dept || '',
+      operatorGroup: row.dept || nameToGroup.get(row.op) || '',
+    });
+    const activeItemFromChat = (chat, base) => {
+      const computedStatus = chat.parent === 'queue'
+        ? 'new'
+        : chat.parent === 'unanswered'
+          ? 'unanswered'
+          : chat.parent === 'answered'
+            ? 'answered'
+            : (chat.answer ? 'answered' : 'unanswered');
+      return {
+        ...chat,
+        ...base,
+        status: chat.resolvedStatus || computedStatus,
+        time: chat.takenAt || chat.lastMessageAt || chat.createdAt || '',
+      };
+    };
+    const closedItemFromChat = (chat, base) => ({
+      ...chat,
+      ...base,
+      status: 'closed',
+      time: chat.closedAt || '',
+    });
+    const queueItemFromChat = (chat) => ({
+      ...chat,
+      status: 'new',
+      operatorUuid: null,
+      operatorName: '',
+      operatorDept: '',
+      operatorGroup: '',
+      time: chat.createdAt || chat.lastMessageAt || '',
+    });
+    const appendTimingItems = (timings) => {
+      // Историческая загрузка или срез без списков чатов: «Детализация по
+      // времени» и «Детализация чатов» строятся из одних и тех же таймингов.
       const byChat = new Map();
-      for (const t of scopedTimings) {
+      for (const t of timings) {
         if (!t) continue;
         const id = String(t.id || t.uuid || t.key || '');
         if (!id) continue;
@@ -2012,52 +2078,72 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           operatorGroup: t.operatorDept || nameToGroup.get(t.operatorName) || '',
         });
       }
-    } else {
-      if (!group && selectedEmployees.length === 0) {
-        for (const chat of latestSnap.queueChats || []) {
-          items.push({
-            ...chat,
-            status: 'new',
-            operatorUuid: null,
-            operatorName: '',
-            operatorDept: '',
-            operatorGroup: '',
-            time: chat.createdAt || chat.lastMessageAt || '',
-          });
+    };
+    const useTimingsForDetail = rangeDays <= 1
+      && scopedTimings.length > 0
+      && (latestSnap.source === 'upload' || !snapHasDetailLists(latestSnap));
+    if (useTimingsForDetail) {
+      appendTimingItems(scopedTimings);
+    } else if (rangeDays > 1) {
+      // Многодневный период: собираем чаты из срезов детализации каждого дня
+      // (в dataset.json полные списки queueChats/chatDetails/closedChats хранятся
+      // у последнего среза каждого дня), а не только из последнего дня.
+      const detailSnaps = scopedSnapshots
+        .filter((snap) => snapHasDetailLists(snap))
+        .sort((a, b) => (
+          String(a.day || '').localeCompare(String(b.day || ''))
+          || String(a.ts || '').localeCompare(String(b.ts || ''))
+        ));
+      if (detailSnaps.length) {
+        const byId = new Map();
+        const put = (id, item) => {
+          if (id == null || id === '') return;
+          const key = String(id);
+          byId.set(key, { ...(byId.get(key) || {}), ...item, id: key });
+        };
+        for (const snap of detailSnaps) {
+          for (const row of snap.rows || []) {
+            const base = baseFromRow(row);
+            for (const chat of row.closedChats || []) {
+              const closedDay = String(chat.closedAt || '').slice(0, 10);
+              if (chat.closedAt && (closedDay < rangeStart || closedDay > rangeEnd)) continue;
+              put(chat.id, closedItemFromChat(chat, base));
+            }
+          }
         }
+        // Текущее состояние активных чатов и очереди — из самого свежего среза
+        // периода; оно перекрывает более ранний статус закрытых чатов (например,
+        // если чат переоткрыли).
+        const latestDetailSnap = detailSnaps.find((snap) => snap === latestSnap)
+          || detailSnaps[detailSnaps.length - 1];
+        if (!group && selectedEmployees.length === 0) {
+          for (const chat of latestDetailSnap.queueChats || []) {
+            put(chat.id, queueItemFromChat(chat));
+          }
+        }
+        for (const row of latestDetailSnap.rows || []) {
+          const base = baseFromRow(row);
+          for (const chat of row.chatDetails || []) {
+            put(chat.id, activeItemFromChat(chat, base));
+          }
+        }
+        items.push(...byId.values());
+      } else {
+        // Списков детализации нет ни за один день — строим из таймингов периода.
+        appendTimingItems(scopedTimings);
+      }
+    } else {
+      // Один живой день: как и раньше, последний срез + активные/закрытые списки.
+      if (!group && selectedEmployees.length === 0) {
+        for (const chat of latestSnap.queueChats || []) items.push(queueItemFromChat(chat));
       }
       for (const row of latestRows) {
-        const base = {
-          operatorUuid: row.uuid || null,
-          operatorName: row.op,
-          operatorDept: row.dept || '',
-          operatorGroup: row.dept || nameToGroup.get(row.op) || '',
-        };
-        for (const chat of row.chatDetails || []) {
-          const computedStatus = chat.parent === 'queue'
-            ? 'new'
-            : chat.parent === 'unanswered'
-              ? 'unanswered'
-              : chat.parent === 'answered'
-                ? 'answered'
-                : (chat.answer ? 'answered' : 'unanswered');
-          const status = chat.resolvedStatus || computedStatus;
-          items.push({
-            ...chat,
-            ...base,
-            status,
-            time: chat.takenAt || chat.lastMessageAt || chat.createdAt || '',
-          });
-        }
+        const base = baseFromRow(row);
+        for (const chat of row.chatDetails || []) items.push(activeItemFromChat(chat, base));
         for (const chat of row.closedChats || []) {
           const closedDay = String(chat.closedAt || '').slice(0, 10);
           if (chat.closedAt && (closedDay < rangeStart || closedDay > rangeEnd)) continue;
-          items.push({
-            ...chat,
-            ...base,
-            status: 'closed',
-            time: chat.closedAt || '',
-          });
+          items.push(closedItemFromChat(chat, base));
         }
       }
     }
@@ -2121,7 +2207,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
         sessionCount: Math.max(1, sessionNumbers.size),
       };
     });
-  }, [latestSnap, latestRows, scopedTimings, group, selectedEmployees, nameToGroup, rangeStart, rangeEnd, timingsById]);
+  }, [latestSnap, latestRows, scopedSnapshots, scopedTimings, group, selectedEmployees, nameToGroup, rangeStart, rangeEnd, rangeDays, timingsById]);
 
   const detailItems = useMemo(() => {
     const list = detailItemsAll.filter((item) => {
@@ -2138,6 +2224,10 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     });
     return list.sort((a, b) => String(b.time || '').localeCompare(String(a.time || '')));
   }, [detailItemsAll, detailStatus]);
+  const detailItemsVisible = useMemo(
+    () => detailItems.slice(0, detailVisibleLimit),
+    [detailItems, detailVisibleLimit],
+  );
   const showSolutionCol = detailStatus === 'closed' || detailStatus === 'resumed';
 
   const toggleMetric = (key) => {
@@ -2598,10 +2688,10 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     {
       key: 'completed',
       label: 'Завершено',
-      value: totals.completed || 0,
+      value: completedForRange,
       icon: CheckCircle2,
       sticker: true,
-      help: 'Количество закрытых чатов',
+      help: 'Количество закрытых чатов за выбранный период: для одного дня — итог дня, для нескольких дней — сумма завершённых по дням периода',
       detailKey: 'closed',
       compareKey: 'completed',
     },
@@ -2628,6 +2718,14 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const visibleStatCards = isClosedDay
     ? statCards.filter((card) => CLOSED_DAY_KPI_KEYS.includes(card.key))
     : statCards;
+  // Для многодневного диапазона итоговые карточки «Завершено» и «Возобновлённые»
+  // сравниваются с предыдущим периодом той же длины; остальные (текущее состояние
+  // очереди/операторов) — с прошлым днём в это же время.
+  const comparisonForCard = (compareKey) => (
+    rangeDays > 1 && (compareKey === 'completed' || compareKey === 'resumed')
+      ? prevPeriodComparison
+      : prevDayComparison
+  );
   const hasCompletedMetric = metrics.includes('completed');
   const lineMetrics = metrics.filter((m) => m !== 'completed');
   const showCompletedCandles = hasCompletedMetric && isSingleDay;
@@ -2664,7 +2762,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               <DayDiffFooter
                 value={value}
                 prevKey={compareKey}
-                comparison={prevDayComparison}
+                comparison={comparisonForCard(compareKey)}
               />
             ) : null}
             onClick={() => openDetail(detailKey)}
@@ -3075,7 +3173,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
             }
             text={
               detailItemsAll.length
-                ? 'Измените статус, группу или сотрудника. Данные детализации строятся по последнему срезу или событиям чатов выбранного периода.'
+                ? 'Измените статус, группу или сотрудника. Детализация строится по срезам и событиям чатов за выбранный период (для многодневного периода — по всем дням).'
                 : 'Детализация (ID чата, клиент, канал, статус, время) доступна по живым срезам и событиям чатов. В историческом CSV за сентябрь есть только агрегаты; для него список чатов не сохраняется.'
             }
           />
@@ -3096,7 +3194,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {detailItems.map((item) => {
+                  {detailItemsVisible.map((item) => {
                     const st = BASE_STATUS_META[item.status] || { label: item.status || '—', tone: 'neutral' };
                     const timingList = timingsById.get(String(item.id)) || [];
                     const timing = item.hasResume
@@ -3284,6 +3382,20 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                 </tbody>
               </table>
             </div>
+            {detailItems.length > detailItemsVisible.length ? (
+              <div className="load-more-row">
+                <span className="pagination-info">
+                  Показано {fmtNum(detailItemsVisible.length)} из {fmtNum(detailItems.length)}
+                </span>
+                <button
+                  type="button"
+                  className="btn-ghost btn-inline"
+                  onClick={() => setDetailVisibleLimit((n) => n + DETAIL_VISIBLE_STEP)}
+                >
+                  Показать ещё {fmtNum(Math.min(DETAIL_VISIBLE_STEP, detailItems.length - detailItemsVisible.length))}
+                </button>
+              </div>
+            ) : null}
           </>
         )}
       </Card>
@@ -3632,7 +3744,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {timeFiltered.map((t) => {
+                  {timeFilteredVisible.map((t) => {
                     const st = BASE_STATUS_META[t.status] || { label: t.status || '—', tone: 'neutral' };
                     const timeChatUrl = t.uuid ? `https://online.saby.ru/consultations/${t.uuid}` : '';
                     const isLastOpened = isSameChatTarget({ uuid: t.uuid, url: timeChatUrl, chatId: t.id }, lastOpenedChat);
@@ -3711,6 +3823,20 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                 </tbody>
               </table>
             </div>
+            {timeFiltered.length > timeFilteredVisible.length ? (
+              <div className="load-more-row">
+                <span className="pagination-info">
+                  Показано {fmtNum(timeFilteredVisible.length)} из {fmtNum(timeFiltered.length)}
+                </span>
+                <button
+                  type="button"
+                  className="btn-ghost btn-inline"
+                  onClick={() => setTimeVisibleLimit((n) => n + TIME_VISIBLE_STEP)}
+                >
+                  Показать ещё {fmtNum(Math.min(TIME_VISIBLE_STEP, timeFiltered.length - timeFilteredVisible.length))}
+                </button>
+              </div>
+            ) : null}
           </>
         )}
       </Card>

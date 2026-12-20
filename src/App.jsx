@@ -66,6 +66,8 @@ export default function App() {
   const runToken = useRef(0);
   const chatsBusy = useRef(false);
   const requestedChatsTs = useRef(null);
+  const lastInteractionAt = useRef(0);
+  const autoReloadTimer = useRef(null);
 
   const showToast = useCallback((toastValue) => {
     setToast(toastValue);
@@ -317,14 +319,43 @@ export default function App() {
     };
   }, [pollChatsStatus]);
 
-  // Когда фоновый сбор чатов сохранил новый срез — перечитываем датасет
+  // Отслеживаем последнее действие пользователя, чтобы не перечитывать
+  // тяжёлый dataset.json (сотни МБ) посреди клика/ввода/скролла.
+  useEffect(() => {
+    const mark = () => { lastInteractionAt.current = Date.now(); };
+    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
+    events.forEach((name) => window.addEventListener(name, mark, { passive: true }));
+    return () => events.forEach((name) => window.removeEventListener(name, mark));
+  }, []);
+
+  // Когда фоновый сбор чатов сохранил новый срез — перечитываем датасет,
+  // но откладываем загрузку до паузы в действиях пользователя (4 с), чтобы
+  // парсинг большого JSON не подвешивал интерфейс во время работы с бордом.
   useEffect(() => {
     const ts = chatsJob.state?.snapshotTs;
-    if (!ts || !dataset) return;
-    if (dataset.chats?.lastSnapshotTs === ts) return;
-    if (requestedChatsTs.current === ts) return;
+    if (!ts || !dataset) return undefined;
+    if (dataset.chats?.lastSnapshotTs === ts) return undefined;
+    if (requestedChatsTs.current === ts) return undefined;
     requestedChatsTs.current = ts;
-    load();
+    const tryReload = () => {
+      const active = document.activeElement;
+      const editing = Boolean(active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName));
+      const quietFor = Date.now() - (lastInteractionAt.current || 0);
+      if (editing || quietFor < 4000) {
+        autoReloadTimer.current = setTimeout(tryReload, 2000);
+        return;
+      }
+      autoReloadTimer.current = null;
+      load();
+    };
+    if (autoReloadTimer.current) clearTimeout(autoReloadTimer.current);
+    autoReloadTimer.current = setTimeout(tryReload, 1200);
+    return () => {
+      if (autoReloadTimer.current) {
+        clearTimeout(autoReloadTimer.current);
+        autoReloadTimer.current = null;
+      }
+    };
   }, [chatsJob.state, dataset, load]);
 
   useEffect(() => {
