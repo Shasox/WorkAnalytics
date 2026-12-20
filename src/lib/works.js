@@ -170,8 +170,13 @@ function workChatIdentity(work) {
   };
 }
 
-/** Есть ли уже проработка по этому чату (в любом показателе). */
-export function findExistingWorkForChat(works, chat) {
+/**
+ * Есть ли уже проработка по этому чату (в любом показателе/реестре).
+ * Если проработок несколько, сначала возвращается запись текущего показателя
+ * (preferredIndicatorKey), иначе — самая свежая из найденных (works отсортирован
+ * по updatedAt). Так чат, проработанный в «Решении», находится и в «Сообщениях».
+ */
+export function findExistingWorkForChat(works, chat, preferredIndicatorKey = '') {
   if (!Array.isArray(works) || !chat) return null;
   const targetUuids = [
     workUuid(chat.uuid),
@@ -181,7 +186,7 @@ export function findExistingWorkForChat(works, chat) {
   ].filter(Boolean);
   const targetUrls = [workUrlKey(chat.url), workUrlKey(chat.chatUrl)].filter(Boolean);
   const targetChatId = chat.chatId != null ? String(chat.chatId) : '';
-  return works.find((work) => {
+  const matches = works.filter((work) => {
     const identity = workChatIdentity(work);
     if (targetUuids.length && identity.uuids.some((uuid) => targetUuids.includes(uuid))) return true;
     if (targetChatId && identity.chatId && targetChatId === identity.chatId) return true;
@@ -195,7 +200,14 @@ export function findExistingWorkForChat(works, chat) {
       if (linkedUuids.some((uuid) => targetUuids.includes(uuid))) return true;
     }
     return false;
-  }) || null;
+  });
+  if (!matches.length) return null;
+  const preferred = preferredIndicatorKey != null ? String(preferredIndicatorKey) : '';
+  if (preferred) {
+    const own = matches.find((work) => String(work?.indicatorKey || '') === preferred);
+    if (own) return own;
+  }
+  return matches[0];
 }
 
 /** Есть ли уже проработка по этому аудиту FG. */

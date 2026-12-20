@@ -43,6 +43,7 @@ import {
   findExistingWorkForCsatRating,
   saveWorkDraft,
   workIndicatorShort,
+  workIndicatorTitle,
 } from '../lib/works';
 import {
   OVERVIEW_DIRECTIONS,
@@ -197,7 +198,7 @@ function problemChatBadge(key, chat) {
  */
 function ProblemChatWorkItem({
   chat, indicatorKey, indicatorTitle, indicatorShort, targetLabel,
-  employeeId, employeeName, groupName, indicatorValue, indicatorDetail, periodLabel, onOpenWorks,
+  employeeId, employeeName, groupName, indicatorValue, indicatorDetail, periodLabel,
   existingWork = null, onWorkChanged = null,
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -206,6 +207,32 @@ function ProblemChatWorkItem({
     if (existingWork) setSavedWork(existingWork);
   }, [existingWork]);
   const effectiveWork = savedWork || existingWork;
+  // Связь проработок между реестрами: если чат уже прорабатывался в другом
+  // показателе (например, в «Решении», а открыт в «Сообщениях») — показываем,
+  // по какому реестру найдена существующая запись, и редактируем её через PUT.
+  const existingIndicatorKey = String(effectiveWork?.indicatorKey || '');
+  const currentIndicatorKey = String(indicatorKey || '');
+  const workFromOtherRegistry = Boolean(
+    effectiveWork && existingIndicatorKey && currentIndicatorKey
+    && existingIndicatorKey !== currentIndicatorKey,
+  );
+  const otherRegistryShort = workFromOtherRegistry
+    ? workIndicatorShort(
+      existingIndicatorKey,
+      effectiveWork?.indicatorShort || effectiveWork?.indicatorTitle || existingIndicatorKey,
+    )
+    : '';
+  const otherRegistryTitle = workFromOtherRegistry
+    ? workIndicatorTitle(
+      existingIndicatorKey,
+      effectiveWork?.indicatorTitle || effectiveWork?.indicatorShort || existingIndicatorKey,
+    )
+    : '';
+  const workToggleTitle = effectiveWork
+    ? (workFromOtherRegistry
+      ? `Чат уже прорабатывался по другому реестру — «${otherRegistryShort}» (${otherRegistryTitle}). Нажмите, чтобы открыть и отредактировать существующую проработку`
+      : 'Открыть и отредактировать существующую проработку')
+    : 'Создать проработку';
   const lastOpenedChat = useLastOpenedChat();
   const chatUrl = chat?.url || (chat?.uuid ? `https://online.saby.ru/consultations/${chat.uuid}` : '');
   const isLastOpened = isSameChatTarget({ uuid: chat?.uuid, url: chatUrl, chatId: chat?.chatId }, lastOpenedChat);
@@ -267,6 +294,14 @@ function ProblemChatWorkItem({
               <span key={`${index}-${String(part).slice(0, 14)}`}>{part}</span>
             ))}
           </div>
+          {workFromOtherRegistry ? (
+            <div
+              className="mpsp-work-cross-note"
+              title={`Чат уже прорабатывался по другому реестру — «${otherRegistryShort}» (${otherRegistryTitle}). Нажмите «Проработка уже есть», чтобы открыть и отредактировать существующую запись.`}
+            >
+              Уже прорабатывался по другому реестру: «{otherRegistryShort}»
+            </div>
+          ) : null}
         </div>
       </div>
       <div className="mpsp-drill-links">
@@ -280,22 +315,11 @@ function ProblemChatWorkItem({
           className={`mpsp-work-toggle ${expanded ? 'is-active' : ''} ${effectiveWork ? 'is-existing' : ''}`}
           onClick={() => setExpanded((prev) => !prev)}
           aria-expanded={expanded}
+          title={workToggleTitle}
         >
           {effectiveWork ? 'Проработка уже есть' : 'Проработка'}
         </button>
       </div>
-      {effectiveWork && !expanded ? (
-        <div className="mpsp-work-saved">
-          <span>
-            Проработка уже есть · {workIndicatorShort(effectiveWork.indicatorKey, effectiveWork.indicatorShort)}
-          </span>
-          {onOpenWorks ? (
-            <button type="button" className="mpsp-work-link-btn" onClick={onOpenWorks}>
-              Открыть «Задачи → Проработки»
-            </button>
-          ) : null}
-        </div>
-      ) : null}
       {expanded ? (
         <div className="mpsp-work-panel">
           <WorkEditor
@@ -362,37 +386,22 @@ function MpspWorkToggle({ expanded, onToggle, hasWork = false }) {
   );
 }
 
-function MpspWorkExtras({ meta, expanded, setExpanded, savedWork, handleSave }) {
+function MpspWorkExtras({ expanded, setExpanded, savedWork, handleSave }) {
+  if (!expanded) return null;
   return (
-    <>
-      {savedWork && !expanded ? (
-        <div className="mpsp-work-saved">
-          <span>
-            Проработка уже есть · {workIndicatorShort(savedWork.indicatorKey, savedWork.indicatorShort)}
-          </span>
-          {meta.onOpenWorks ? (
-            <button type="button" className="mpsp-work-link-btn" onClick={meta.onOpenWorks}>
-              Открыть «Задачи → Проработки»
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-      {expanded ? (
-        <div className="mpsp-work-panel">
-          <WorkEditor
-            initial={savedWork ? {
-              reason: savedWork.reason,
-              measure: savedWork.measure,
-              links: savedWork.links,
-              attachments: savedWork.attachments,
-            } : null}
-            onSave={handleSave}
-            onCancel={() => setExpanded(false)}
-            saveLabel={savedWork ? 'Сохранить изменения' : 'Сохранить проработку'}
-          />
-        </div>
-      ) : null}
-    </>
+    <div className="mpsp-work-panel">
+      <WorkEditor
+        initial={savedWork ? {
+          reason: savedWork.reason,
+          measure: savedWork.measure,
+          links: savedWork.links,
+          attachments: savedWork.attachments,
+        } : null}
+        onSave={handleSave}
+        onCancel={() => setExpanded(false)}
+        saveLabel={savedWork ? 'Сохранить изменения' : 'Сохранить проработку'}
+      />
+    </div>
   );
 }
 
@@ -475,7 +484,6 @@ function FgAuditWorkItem({ audit, meta, existingWork = null, onWorkChanged = nul
         <MpspWorkToggle expanded={expanded} onToggle={() => setExpanded((prev) => !prev)} hasWork={Boolean(savedWork)} />
       </div>
       <MpspWorkExtras
-        meta={meta}
         expanded={expanded}
         setExpanded={setExpanded}
         savedWork={savedWork}
@@ -547,7 +555,6 @@ function CsatRatingWorkItem({ item, meta, csatThreshold, existingWork = null, on
         <MpspWorkToggle expanded={expanded} onToggle={() => setExpanded((prev) => !prev)} hasWork={Boolean(savedWork)} />
       </div>
       <MpspWorkExtras
-        meta={meta}
         expanded={expanded}
         setExpanded={setExpanded}
         savedWork={savedWork}
@@ -589,7 +596,6 @@ function CsatNegativeWorkItem({ meta, negatives, existingWork = null, onWorkChan
         <MpspWorkToggle expanded={expanded} onToggle={() => setExpanded((prev) => !prev)} hasWork={Boolean(savedWork)} />
       </div>
       <MpspWorkExtras
-        meta={meta}
         expanded={expanded}
         setExpanded={setExpanded}
         savedWork={savedWork}
@@ -611,7 +617,7 @@ function CsatNegativeWorkItem({ meta, negatives, existingWork = null, onWorkChan
 function MpspDrillModal({
   drill, employee, kpiMeta, fgThreshold, csatThreshold,
   row = null, indicator = null, indicatorDef = null, periodLabel = '',
-  onNavigate = null, onClose,
+  onClose,
 }) {
   const [works, setWorks] = useState([]);
 
@@ -672,7 +678,6 @@ function MpspDrillModal({
     employeeId: row?.id ?? drill.employeeId,
     employeeName: drill.employeeName,
     groupName: row?.groupName || employee?.groupName || null,
-    onOpenWorks: onNavigate ? () => onNavigate('works', { indicator: indicatorKey }) : null,
   };
   const audits = Array.isArray(employee?.fgAudits) ? employee.fgAudits : [];
   const lowRatings = Array.isArray(employee?.csatLowRatings) ? employee.csatLowRatings : [];
@@ -773,8 +778,7 @@ function MpspDrillModal({
                     indicatorValue={indicator?.valueText || ''}
                     indicatorDetail={indicator?.detailLabel || ''}
                     periodLabel={periodLabel || ''}
-                    onOpenWorks={onNavigate ? () => onNavigate('works', { indicator: chatIndicatorKey }) : null}
-                    existingWork={findExistingWorkForChat(works, chat)}
+                    existingWork={findExistingWorkForChat(works, chat, chatIndicatorKey)}
                     onWorkChanged={handleWorkChanged}
                   />
                 ))}
@@ -1850,7 +1854,6 @@ export default function OverviewPage({ dataset, onNavigate }) {
         indicator={mpspDrillIndicator}
         indicatorDef={mpspDrillDef}
         periodLabel={mpspDetailPeriodLabel}
-        onNavigate={onNavigate}
         onClose={() => setMpspDrill(null)}
       />
     </div>
