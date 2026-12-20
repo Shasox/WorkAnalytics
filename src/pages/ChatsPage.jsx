@@ -104,6 +104,22 @@ const TIME_STATUS_OPTIONS = [
   { value: 'new', label: 'Новые' },
 ];
 
+const TIME_YES_NO_REACTION = [
+  { value: '', label: 'Реакция до 1 минуты' },
+  { value: 'yes', label: 'Да' },
+  { value: 'no', label: 'Нет' },
+];
+const TIME_YES_NO_ITERATION = [
+  { value: '', label: 'Итерация до 5 минут' },
+  { value: 'yes', label: 'Да' },
+  { value: 'no', label: 'Нет' },
+];
+const TIME_YES_NO_SOLUTION = [
+  { value: '', label: 'Решение до 20 минут' },
+  { value: 'yes', label: 'Да' },
+  { value: 'no', label: 'Нет' },
+];
+
 const DETAIL_STATUSES = [
   { key: 'closed', label: 'Завершено', tone: 'violet' },
   { key: 'resumed', label: 'Возобновлено', tone: 'orange' },
@@ -528,13 +544,6 @@ function SolutionDisplay({ timing }) {
   );
 }
 
-function fmtNextRun(iso) {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-}
-
 function emptyStat(op, uuid) {
   return {
     key: uuid || op, uuid: uuid || null, op, dept: '',
@@ -639,6 +648,103 @@ function EmployeeMultiSelect({ values, options, onChange }) {
               >
                 <span className={`combobox-check ${checked ? 'is-checked' : ''}`}>✓</span>
                 <span>{name}</span>
+              </button>
+            );
+          }) : (
+            <div className="combobox-empty">Ничего не найдено</div>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function FilterSelect({ value, options, onChange, ariaLabel, searchPlaceholder = 'Поиск…' }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleOutside = (event) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target)) {
+        setOpen(false);
+        setQuery('');
+      }
+    };
+    const handleKey = (event) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        setQuery('');
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('click', handleOutside);
+    document.addEventListener('touchstart', handleOutside, { passive: true });
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('click', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [open]);
+
+  const list = options || [];
+  const currentValue = value || '';
+  const selected = list.find((opt) => (opt.value || '') === currentValue) || list[0]
+    || { value: '', label: '' };
+  const selectedLabel = selected.label || '';
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? list.filter((opt) => String(opt.label || '').toLowerCase().includes(q))
+    : list;
+  const choose = (next) => {
+    onChange(next);
+    setOpen(false);
+    setQuery('');
+  };
+
+  return (
+    <div className="combobox combobox-single" ref={wrapRef}>
+      <input
+        type="text"
+        className="select combobox-input"
+        value={open ? query : selectedLabel}
+        placeholder={open ? searchPlaceholder : selectedLabel}
+        title={selectedLabel}
+        role="combobox"
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        aria-autocomplete="list"
+        autoComplete="off"
+        onFocus={() => { setOpen(true); setQuery(''); }}
+        onClick={() => { setOpen(true); setQuery(''); }}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setOpen(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            if (filtered.length === 1) choose(filtered[0].value || '');
+          }
+        }}
+      />
+      {open ? (
+        <div className="combobox-list" role="listbox">
+          {filtered.length ? filtered.map((opt) => {
+            const checked = currentValue === (opt.value || '');
+            return (
+              <button
+                type="button"
+                key={opt.value || '__all__'}
+                className={`combobox-option combobox-option-multi ${checked ? 'is-selected' : ''}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => choose(opt.value || '')}
+              >
+                <span className={`combobox-check ${checked ? 'is-checked' : ''}`}>✓</span>
+                <span>{opt.label}</span>
               </button>
             );
           }) : (
@@ -985,7 +1091,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const snapshots = lineData.snapshots || [];
   const handoffsAll = lineData.handoffs || [];
   const chatTimings = lineData.chatTimings || [];
-  const liveSnapshots = Number(lineData.liveSnapshots) || 0;
   const lineName = activeLine?.name || dataset.chats.line?.name || '1-я линия ЭДО';
   const latestDataDay = days.at(-1) || new Date().toISOString().slice(0, 10);
 
@@ -2661,21 +2766,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     }
   };
 
-  const cs = chatsSync || {};
-  const syncStateRoot = cs.state || null;
-  const syncState = syncStateRoot?.lines?.[effectiveLineKey]
-    || (!syncStateRoot?.lines && effectiveLineKey === defaultLineKey ? syncStateRoot : null)
-    || (effectiveLineKey === defaultLineKey && syncStateRoot?.snapshotTs ? syncStateRoot : null);
-  const backgroundEnabled = cs.backgroundEnabled !== false;
-  const syncRunning = backgroundEnabled && Boolean(cs.running || cs.refreshing);
-  const intervalMs = Number(cs.intervalMs) || 5 * 60 * 1000;
-  const intervalLabel = intervalMs <= 60000
-    ? 'каждую минуту'
-    : `каждые ${Math.max(1, Math.round(intervalMs / 60000))} мин`;
-  const liveError = syncState?.errors?.[0] || cs.error || null;
-  const liveWarning = syncState?.warnings?.[0] || null;
-  const offShiftCount = Number(syncState?.offShift) || 0;
-
   const periodControls = (
     <div className="period-controls">
       <button
@@ -2718,81 +2808,10 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     />
   );
 
-  const syncCard = (
-    <Card className="chat-sync-card">
-      <div className="chat-sync-row">
-        <span className={`chat-sync-icon ${syncRunning ? 'is-running' : ''}`}>
-          <RefreshCw size={16} className={syncRunning ? 'spin' : ''} />
-        </span>
-        <div className="chat-sync-text">
-          <div className="chat-sync-title">
-            Фоновый сбор чатов · {lineName}{' '}
-            {!backgroundEnabled
-              ? '· приостановлен'
-              : syncRunning
-                ? '· идёт опрос виджетов…'
-                : cs.available
-                  ? `· ${intervalLabel}`
-                  : '· доступен в dev-режиме'}
-          </div>
-          <div className="chat-sync-sub">
-            {!backgroundEnabled ? (
-              <>
-                Сбор данных выключен до отдельной команды.{' '}
-                {syncState?.lastSuccessAt ? (
-                  <>
-                    Последний срез: {syncState.day ? fmtDate(syncState.day) : '—'}{' '}
-                    {syncState.snapshotTs ? `в ${fmtStamp(syncState.snapshotTs)}` : fmtDateTime(syncState.lastSuccessAt)}
-                    {' · '}операторов {fmtNum(syncState.rows || 0)}
-                    {' · '}очередь {fmtNum(syncState.queue || 0)}
-                    {' · '}чатов у операторов {fmtNum(syncState.chatsTracked || 0)}
-                    {Number(syncState.closedTracked) ? ` · завершено в реестре ${fmtNum(syncState.closedTracked)}` : ''}
-                    {offShiftCount ? ` · вне смены скрыто ${fmtNum(offShiftCount)}` : ''}
-                  </>
-                ) : 'Сохранённых живых срезов пока нет.'}
-              </>
-            ) : syncRunning
-              ? (cs.progress?.step || 'Выполняется опрос виджетов Saby…')
-              : syncState?.lastSuccessAt
-                ? (
-                  <>
-                    Последний срез: {syncState.day ? fmtDate(syncState.day) : '—'}{' '}
-                    {syncState.snapshotTs ? `в ${fmtStamp(syncState.snapshotTs)}` : fmtDateTime(syncState.lastSuccessAt)}
-                    {' · '}операторов {fmtNum(syncState.rows || 0)}
-                    {' · '}очередь {fmtNum(syncState.queue || 0)}
-                    {' · '}чатов у операторов {fmtNum(syncState.chatsTracked || 0)}
-                    {Number(syncState.closedTracked) ? ` · завершено в реестре ${fmtNum(syncState.closedTracked)}` : ''}
-                    {offShiftCount ? ` · вне смены скрыто ${fmtNum(offShiftCount)}` : ''}
-                    {cs.nextRunAt ? ` · следующий опрос ~${fmtNextRun(cs.nextRunAt)}` : ''}
-                    {syncState.lastSuccessAt ? ` · снимок сохранён ${fmtDateTime(syncState.lastSuccessAt)}` : ''}
-                  </>
-                )
-                : 'Первый срез появится в течение минуты после запуска dev-сервера.'}
-          </div>
-          {liveError ? (
-            <div className="chat-sync-error">
-              <AlertTriangle size={13} /> {liveError}
-            </div>
-          ) : null}
-          {liveWarning ? (
-            <div className="chat-sync-warn">
-              <AlertTriangle size={13} /> {liveWarning}
-            </div>
-          ) : null}
-        </div>
-        <div className="chat-sync-meta">
-          <span>Живых срезов: <b>{fmtNum(liveSnapshots)}</b></span>
-          <span>Передач и возобновлений: <b>{fmtNum(handoffsAll.length)}</b></span>
-        </div>
-      </div>
-    </Card>
-  );
-
   if (!days.length || !latestSnap || !totals) {
     return (
       <div className="page">
         {pageHeader}
-        {syncCard}
         <Card>
           <EmptyState
             title={days.length ? 'Нет данных за выбранный период' : 'Нет данных по чатам'}
@@ -2915,7 +2934,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   return (
     <div className="page">
       {pageHeader}
-      {syncCard}
 
       <div className={`stats-grid stats-grid-6 chat-kpi-grid ${isClosedDay ? 'is-closed-day' : ''}`}>
         {visibleStatCards.map(({ key, label, value, icon, hint, help, detailKey, compareKey, sticker }) => (
@@ -3309,18 +3327,15 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           title="Детализация чатов"
         />
         <div className="scope-filters detail-filters">
-          <label className="select-wrap select-wrap-compact">
-            <select
-              className="select"
+          <div className="select-wrap select-wrap-compact">
+            <FilterSelect
               value={detailStatus}
-              onChange={(e) => setDetailStatus(e.target.value)}
-              aria-label="Статус"
-            >
-              {DETAIL_STATUSES.map((s) => (
-                <option key={s.key} value={s.key}>{s.label}</option>
-              ))}
-            </select>
-          </label>
+              options={DETAIL_STATUSES.map((s) => ({ value: s.key, label: s.label }))}
+              onChange={setDetailStatus}
+              ariaLabel="Статус"
+              searchPlaceholder="Поиск по статусу…"
+            />
+          </div>
           <ScopeSelects
             group={group}
             selectedEmployees={selectedEmployees}
@@ -3864,57 +3879,40 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           title="Детализация по времени"
         />
         <div className="scope-filters detail-filters time-detail-filters">
-          <label className="select-wrap select-wrap-compact">
-            <select
-              className="select"
-              value={timeFilters.reaction}
-              onChange={(e) => setTimeFilters((prev) => ({ ...prev, reaction: e.target.value }))}
-              aria-label="Реакция до 1 минуты"
-            >
-              <option value="">Реакция до 1 минуты</option>
-              <option value="yes">Да</option>
-              <option value="no">Нет</option>
-            </select>
-          </label>
-          <label className="select-wrap select-wrap-compact">
-            <select
-              className="select"
-              value={timeFilters.iteration}
-              onChange={(e) => setTimeFilters((prev) => ({ ...prev, iteration: e.target.value }))}
-              aria-label="Итерация до 5 минут"
-            >
-              <option value="">Итерация до 5 минут</option>
-              <option value="yes">Да</option>
-              <option value="no">Нет</option>
-            </select>
-          </label>
-          <label className="select-wrap select-wrap-compact">
-            <select
-              className="select"
-              value={timeFilters.solution}
-              onChange={(e) => setTimeFilters((prev) => ({ ...prev, solution: e.target.value }))}
-              aria-label="Решение до 20 минут"
-            >
-              <option value="">Решение до 20 минут</option>
-              <option value="yes">Да</option>
-              <option value="no">Нет</option>
-            </select>
-          </label>
           <div className="select-wrap select-wrap-compact">
-            <span className="select-label">Статус</span>
-            <select
-              className="select"
-              value={timeStatusFilter}
-              onChange={(e) => setTimeStatusFilter(e.target.value)}
-              aria-label="Статус"
-            >
-              {TIME_STATUS_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </select>
+            <FilterSelect
+              value={timeFilters.reaction}
+              options={TIME_YES_NO_REACTION}
+              onChange={(next) => setTimeFilters((prev) => ({ ...prev, reaction: next }))}
+              ariaLabel="Реакция до 1 минуты"
+            />
           </div>
           <div className="select-wrap select-wrap-compact">
-            <span className="select-label">Сотрудник</span>
+            <FilterSelect
+              value={timeFilters.iteration}
+              options={TIME_YES_NO_ITERATION}
+              onChange={(next) => setTimeFilters((prev) => ({ ...prev, iteration: next }))}
+              ariaLabel="Итерация до 5 минут"
+            />
+          </div>
+          <div className="select-wrap select-wrap-compact">
+            <FilterSelect
+              value={timeFilters.solution}
+              options={TIME_YES_NO_SOLUTION}
+              onChange={(next) => setTimeFilters((prev) => ({ ...prev, solution: next }))}
+              ariaLabel="Решение до 20 минут"
+            />
+          </div>
+          <div className="select-wrap select-wrap-compact">
+            <FilterSelect
+              value={timeStatusFilter}
+              options={TIME_STATUS_OPTIONS}
+              onChange={setTimeStatusFilter}
+              ariaLabel="Статус"
+              searchPlaceholder="Поиск по статусу…"
+            />
+          </div>
+          <div className="select-wrap select-wrap-compact">
             <EmployeeMultiSelect
               values={timeEmployeeFilter}
               options={timeEmployeeOptions}
