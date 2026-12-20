@@ -18,6 +18,7 @@ import {
   StatCard,
 } from '../components/ui';
 import { fmtNum } from '../lib/format';
+import { getOverviewLineByChatKey } from '../lib/overviewScope';
 import {
   buildEmployeeProfiles,
   categoryLabelOf,
@@ -397,7 +398,9 @@ export default function PlanningPage({ dataset }) {
         >
           <option value="all">Все чатовые линии</option>
           {lines.map((line) => (
-            <option key={line.key} value={line.key}>{line.name}</option>
+            <option key={line.key} value={line.key}>
+              {getOverviewLineByChatKey(line.key)?.label || line.name}
+            </option>
           ))}
         </select>
       </label>

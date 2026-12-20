@@ -42,7 +42,14 @@ import {
   PERIOD_OPTIONS, anchorFromDay, anchorToDay, buildCoverageIntervals, buildEventTimelineSnapshots,
   buildRangeSeries, chartStepMinutesForDays, monthLabelRu, rangeDaysCount, rangeForAnchor,
 } from '../lib/chatFilters';
-import { OVERVIEW_LINES } from '../lib/overviewScope';
+import {
+  OVERVIEW_DIRECTIONS,
+  getOverviewLine,
+  getOverviewLineByChatKey,
+  linesForDirection,
+  normalizeDirectionId,
+  normalizeLineId,
+} from '../lib/overviewScope';
 import { usePersistentState } from '../lib/persistentState';
 import { fmtDate, fmtDateShort, fmtDateTime, fmtDayLabel, fmtDuration, fmtNum, fmtRange, initials } from '../lib/format';
 import { isSameChatTarget, useLastOpenedChat } from '../lib/chatOpenTracker';
@@ -1085,37 +1092,65 @@ function ScopeSelects({
 export default function ChatsPage({ dataset, chatsSync = null }) {
   const lastOpenedChat = useLastOpenedChat();
   const defaultLineKey = dataset.chats.line?.folder || dataset.chats.line?.key || 'channel,334073';
-  const lineOptions = useMemo(() => (
+  // Мониторируемые чатовые линии из dataset (для загрузки/отчётов и привязки данных).
+  // Подписи берём из общего каталога «Направление → Линия», чтобы значения
+  // фильтров совпадали со «Сводкой».
+  const chatLineOptions = useMemo(() => (
     dataset.chats.lines?.length
-      ? dataset.chats.lines
+      ? dataset.chats.lines.map((line) => {
+          const overview = getOverviewLineByChatKey(line.folder || line.key);
+          return overview ? { ...line, label: overview.label } : line;
+        })
       : [{
           key: defaultLineKey,
           folder: defaultLineKey,
           name: dataset.chats.line?.name || '1-я линия ЭДО',
+          label: getOverviewLineByChatKey(defaultLineKey)?.label || dataset.chats.line?.name || '1-я линия ЭДО',
           channels: dataset.chats.line?.channels || [],
         }]
   ), [dataset, defaultLineKey]);
-  const [lineKey, setLineKey] = usePersistentState('chats.lineKey', null);
-  const effectiveLineKey = lineKey && lineOptions.some((l) => l.folder === lineKey)
-    ? lineKey
-    : defaultLineKey;
-  const activeLine = lineOptions.find((l) => l.folder === effectiveLineKey) || lineOptions[0];
-  const lineData = effectiveLineKey === defaultLineKey
-    ? dataset.chats
-    : (dataset.chats.byLine?.[effectiveLineKey] || {
-        line: activeLine,
+
+  // Фильтры «Направление → Линия» — тот же каталог и логика, что в «Сводке»
+  // (src/lib/overviewScope.js). Старое сохранённое значение lineKey в виде
+  // папки чатовой линии (`channel,...`) нормализуется в id линии каталога.
+  const [directionRaw, setDirectionKey] = usePersistentState('chats.directionKey', 'edo');
+  const directionId = normalizeDirectionId(directionRaw);
+  const [lineRaw, setLineKey] = usePersistentState('chats.lineKey', null);
+  const activeLineId = normalizeLineId(lineRaw, directionId);
+  const activeLine = getOverviewLine(activeLineId);
+  const availableLines = linesForDirection(directionId);
+  const activeChatLineKey = activeLine.chatLineKey
+    && chatLineOptions.some((line) => (line.folder || line.key) === activeLine.chatLineKey)
+    ? activeLine.chatLineKey
+    : null;
+  const lineData = useMemo(() => {
+    if (!activeChatLineKey) {
+      return {
+        line: { key: activeLine.id, name: activeLine.label, folder: '', channels: [] },
         days: [],
         operators: [],
         snapshots: [],
         handoffs: [],
         chatTimings: [],
         liveSnapshots: 0,
-      });
+      };
+    }
+    if (activeChatLineKey === defaultLineKey) return dataset.chats;
+    return dataset.chats.byLine?.[activeChatLineKey] || {
+      line: { key: activeChatLineKey, name: activeLine.label, folder: activeChatLineKey, channels: [] },
+      days: [],
+      operators: [],
+      snapshots: [],
+      handoffs: [],
+      chatTimings: [],
+      liveSnapshots: 0,
+    };
+  }, [dataset, activeChatLineKey, activeLine, defaultLineKey]);
   const days = lineData.days || [];
   const snapshots = lineData.snapshots || [];
   const handoffsAll = lineData.handoffs || [];
   const chatTimings = lineData.chatTimings || [];
-  const lineName = activeLine?.name || dataset.chats.line?.name || '1-я линия ЭДО';
+  const lineName = activeLine?.label || dataset.chats.line?.name || '1-я линия ЭДО';
   const latestDataDay = days.at(-1) || new Date().toISOString().slice(0, 10);
 
   const [chatRange, setChatRange] = usePersistentState('chats.range', null);
@@ -1140,7 +1175,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const chartBoxRef = useRef(null);
   const chartPanDragRef = useRef(null);
   const operatorsScrollRef = useRef(null);
-  const prevLineRef = useRef(effectiveLineKey);
+  const prevLineRef = useRef(activeLineId);
   const [operatorsListMaxHeight, setOperatorsListMaxHeight] = useState(null);
   const [collectOpen, setCollectOpen] = useState(false);
   const [collectMode, setCollectMode] = useState('choose');
@@ -1172,8 +1207,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   // чтобы все данные страницы относились только к выбранной линии. На первом
   // монтировании восстановленные из sessionStorage фильтры не трогаем.
   useEffect(() => {
-    if (prevLineRef.current === effectiveLineKey) return;
-    prevLineRef.current = effectiveLineKey;
+    if (prevLineRef.current === activeLineId) return;
+    prevLineRef.current = activeLineId;
     setGroup('');
     setSelectedEmployees([]);
     setDetailStatus('closed');
@@ -1184,7 +1219,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     setDetailChatQuery('');
     setExpandedDetailChats(new Set());
     setChatRange(null);
-  }, [effectiveLineKey]);
+  }, [activeLineId]);
 
   const restoredRange = chatRange
     && /^\d{4}-\d{2}-\d{2}$/.test(String(chatRange.start || ''))
@@ -1216,11 +1251,11 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
 
   useEffect(() => {
     setDetailVisibleLimit(DETAIL_VISIBLE_INITIAL);
-  }, [rangeStart, rangeEnd, group, selectedEmployees, detailStatus, detailChatQuery, effectiveLineKey]);
+  }, [rangeStart, rangeEnd, group, selectedEmployees, detailStatus, detailChatQuery, activeLineId]);
 
   useEffect(() => {
     setTimeVisibleLimit(TIME_VISIBLE_INITIAL);
-  }, [rangeStart, rangeEnd, group, selectedEmployees, timeFilters, timeStatusFilter, timeEmployeeFilter, timeChatQuery, effectiveLineKey]);
+  }, [rangeStart, rangeEnd, group, selectedEmployees, timeFilters, timeStatusFilter, timeEmployeeFilter, timeChatQuery, activeLineId]);
 
   const rangeLabel = isSingleDay ? fmtDayLabel(rangeStart) : fmtRange(rangeStart, rangeEnd);
 
@@ -1315,13 +1350,10 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     return map;
   }, [dataset, lineData]);
 
-  // Группы/подразделения — по каталогу линий «Сводки» (overviewScope):
+  // Группы/подразделения — по каталогу линий (overviewScope):
   // для 1л ЭДО только пять её групп, для 2л — профильные группы линии,
   // служебные и чужие подразделения в фильтр не попадают.
-  const overviewLine = useMemo(
-    () => OVERVIEW_LINES.find((line) => line.chatLineKey === effectiveLineKey) || null,
-    [effectiveLineKey],
-  );
+  const overviewLine = activeLine;
   const lineGroupValues = useMemo(
     () => (overviewLine?.groups?.length ? overviewLine.groups.map((g) => g.value) : null),
     [overviewLine],
@@ -1375,8 +1407,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     if (reportLineKey === defaultLineKey) return dataset.chats || {};
     return dataset.chats.byLine?.[reportLineKey] || {};
   }, [dataset, reportLineKey, defaultLineKey]);
-  const reportLineMeta = lineOptions.find((l) => l.folder === reportLineKey) || activeLine || lineOptions[0];
-  const reportLineName = reportLineMeta?.name || '1-я линия ЭДО';
+  const reportLineMeta = chatLineOptions.find((l) => l.folder === reportLineKey) || chatLineOptions[0];
+  const reportLineName = reportLineMeta?.label || reportLineMeta?.name || '1-я линия ЭДО';
   const reportDays = reportLineData.days || [];
   const reportLatestDay = reportDays.at(-1) || latestDataDay;
   const reportEffectiveDay = reportSelectedDay
@@ -1911,7 +1943,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     setChartPan(0.5);
     setChartPanning(false);
     chartPanDragRef.current = null;
-  }, [effectiveLineKey, rangeStart, rangeEnd]);
+  }, [activeLineId, rangeStart, rangeEnd]);
 
   useEffect(() => {
     setChartZoom(1);
@@ -2649,7 +2681,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     }
     setReportPeriod(preset.period);
     setReportSelectedDay(preset.day);
-    setReportLineKey(effectiveLineKey);
+    setReportLineKey(activeChatLineKey || defaultLineKey);
     setReportGroup(group);
     setCollectOpen(true);
   };
@@ -2688,7 +2720,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
         body: JSON.stringify({
           filename: uploadFile.name,
           dataBase64,
-          lineKey: effectiveLineKey,
+          lineKey: activeChatLineKey || defaultLineKey,
           lineName,
         }),
       });
@@ -2810,6 +2842,19 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     }
   };
 
+  const handleDirectionChange = (nextRaw) => {
+    const nextDirection = normalizeDirectionId(nextRaw);
+    setDirectionKey(nextDirection);
+    const nextLines = linesForDirection(nextDirection);
+    if (!nextLines.some((line) => line.id === activeLineId)) {
+      setLineKey(nextLines[0]?.id || activeLineId);
+    }
+  };
+
+  const handleLineChange = (nextId) => {
+    setLineKey(nextId);
+  };
+
   const periodControls = (
     <div className="period-controls">
       <button
@@ -2822,14 +2867,28 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
         <FileSpreadsheet size={17} />
       </button>
       <label className="select-wrap">
+        <span className="select-label">Направление</span>
+        <select
+          className="select period-direction-select"
+          value={directionId}
+          onChange={(e) => handleDirectionChange(e.target.value)}
+          aria-label="Направление"
+        >
+          {OVERVIEW_DIRECTIONS.map((direction) => (
+            <option key={direction.id} value={direction.id}>{direction.label}</option>
+          ))}
+        </select>
+      </label>
+      <label className="select-wrap">
         <span className="select-label">Линия</span>
         <select
           className="select period-line-select"
-          value={effectiveLineKey}
-          onChange={(e) => setLineKey(e.target.value)}
+          value={activeLineId}
+          onChange={(e) => handleLineChange(e.target.value)}
+          aria-label="Линия"
         >
-          {lineOptions.map((option) => (
-            <option key={option.folder} value={option.folder}>{option.name}</option>
+          {availableLines.map((line) => (
+            <option key={line.id} value={line.id}>{line.label}</option>
           ))}
         </select>
       </label>
@@ -2858,18 +2917,26 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
         {pageHeader}
         <Card>
           <EmptyState
-            title={days.length ? 'Нет данных за выбранный период' : 'Нет данных по чатам'}
+            title={
+              !activeChatLineKey
+                ? 'Чатовая линия не подключена'
+                : days.length
+                  ? 'Нет данных за выбранный период'
+                  : 'Нет данных по чатам'
+            }
             text={
-              days.length
-                ? `За ${rangeLabel} срезов нет. Доступные дни в истории: ${days.join(', ')}. Измените период или дату.`
-                : 'Файл chats_stats.csv не найден или пуст, а фоновый сбор ещё не сохранил ни одного среза. Запустите dev-сервер или выполните npm run chats:sync.'
+              !activeChatLineKey
+                ? `Для линии «${lineName}» мониторинг чатов не ведётся. Выберите линию 1л ЭДО, 2л ЭДО и БП или 2л ЭДО Ир (интеграционные решения) — по ним доступны срезы чатов.`
+                : days.length
+                  ? `За ${rangeLabel} срезов нет. Доступные дни в истории: ${days.join(', ')}. Измените период или дату.`
+                  : 'Файл chats_stats.csv не найден или пуст, а фоновый сбор ещё не сохранил ни одного среза. Запустите dev-сервер или выполните npm run chats:sync.'
             }
           />
         </Card>
         <div className="page-note">
           <Users size={14} />
           Мониторинг ведётся по выбранной линии «{lineName}». Доступные линии:{' '}
-          {lineOptions.map((l) => l.name).join(', ')}. Исторические данные из chats_stats.csv
+          {availableLines.map((l) => l.label).join(', ')}. Исторические данные из chats_stats.csv
           (сентябрь) и живые срезы сохраняются в истории.
         </div>
       </div>
@@ -4418,8 +4485,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                         setReportError(null);
                       }}
                     >
-                      {lineOptions.map((l) => (
-                        <option key={l.folder} value={l.folder}>{l.name}</option>
+                      {chatLineOptions.map((l) => (
+                        <option key={l.folder} value={l.folder}>{l.label || l.name}</option>
                       ))}
                     </select>
                   </label>

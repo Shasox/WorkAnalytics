@@ -2971,8 +2971,14 @@ h1, h2, h3, p {
   background: rgba(124, 140, 255, 0.14);
 }
 
+.period-controls .period-direction-select {
+  min-width: 235px;
+  max-width: 300px;
+}
+
 .period-controls .period-line-select {
-  min-width: 150px;
+  min-width: 210px;
+  max-width: 320px;
 }
 
 /* Фиксированные по высоте таблицы: 6 строк + шапка, остальное — скроллом */

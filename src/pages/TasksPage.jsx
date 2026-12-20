@@ -25,6 +25,7 @@ import { Badge, Card, EmptyState, PageHeader, ProgressBar } from '../components/
 import ChatOpenLink from '../components/ChatOpenLink';
 import NegativityReport, { RegulationReference } from '../components/NegativityReport';
 import { fmtDateTime, fmtDayLabel, fmtDuration, fmtNum } from '../lib/format';
+import { getOverviewLineByChatKey } from '../lib/overviewScope';
 
 const LONG_THRESHOLD_SEC = 20 * 60;
 
@@ -767,7 +768,9 @@ export default function TasksPage({ dataset }) {
               >
                 <option value="all">Все чатовые линии</option>
                 {datasetInfo.lines.map((line) => (
-                  <option key={line.key} value={line.key}>{line.name}</option>
+                  <option key={line.key} value={line.key}>
+                    {getOverviewLineByChatKey(line.key)?.label || line.name}
+                  </option>
                 ))}
               </select>
             </label>

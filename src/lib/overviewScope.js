@@ -1,8 +1,9 @@
 /**
- * Иерархия фильтров «Сводки»: Направление → Линия → Группа.
+ * Иерархия фильтров «Сводки» и «Чатов»: Направление → Линия → Группа.
  *
- * «Направление» — общее продуктовое разбиение (ЭДО, электронная отчётность,
- * премиум поддержка). «Линия» — конкретная линия поддержки внутри направления.
+ * «Направление» — общее продуктовое разбиение (ЭДО, электронная отчётность).
+ * «Линия» — конкретная линия поддержки внутри направления: у «Электронного
+ * документооборота» это 1л ЭДО, 2л ЭДО и БП, 2л ЭДО Ир и Премиум поддержка.
  * Набор групп в фильтре виджетов зависит от выбранной линии; служебные
  * подразделения («Администраторы», «Подключение роуминга», «Электронный
  * документооборот») в фильтр групп не входят.
@@ -12,7 +13,6 @@ export const OVERVIEW_DIRECTIONS = [
   { id: 'all', label: 'Все направления' },
   { id: 'edo', label: 'Электронный документооборот' },
   { id: 'edi', label: 'Электронная отчётность' },
-  { id: 'premium', label: 'Премиум поддержка' },
 ];
 
 const EDO_1L_GROUPS = [
@@ -105,6 +105,24 @@ export const OVERVIEW_LINES = [
     groups: [EDO_2L_GROUPS[1]],
   },
   {
+    id: 'premium-edo',
+    directionId: 'edo',
+    label: 'Премиум поддержка ЭДО, ЭПД и EDI',
+    chatLineKey: null,
+    defaultMpspGroup: 'Премиум поддержка ЭДО, ЭПД и EDI',
+    employeeGroups: ['Премиум поддержка ЭДО, ЭПД и EDI'],
+    eventDepts: ['Премиум поддержка ЭДО, ЭПД и EDI'],
+    groups: [
+      {
+        value: 'Премиум поддержка ЭДО, ЭПД и EDI',
+        label: 'Премиум поддержка ЭДО, ЭПД и EDI',
+        mpspGroup: 'Премиум поддержка ЭДО, ЭПД и EDI',
+        employeeGroups: ['Премиум поддержка ЭДО, ЭПД и EDI'],
+        eventDepts: ['Премиум поддержка ЭДО, ЭПД и EDI'],
+      },
+    ],
+  },
+  {
     id: 'edi-1l',
     directionId: 'edi',
     label: '1л EDI',
@@ -140,24 +158,6 @@ export const OVERVIEW_LINES = [
       },
     ],
   },
-  {
-    id: 'premium-edo',
-    directionId: 'premium',
-    label: 'Премиум поддержка ЭДО, ЭПД и EDI',
-    chatLineKey: null,
-    defaultMpspGroup: 'Премиум поддержка ЭДО, ЭПД и EDI',
-    employeeGroups: ['Премиум поддержка ЭДО, ЭПД и EDI'],
-    eventDepts: ['Премиум поддержка ЭДО, ЭПД и EDI'],
-    groups: [
-      {
-        value: 'Премиум поддержка ЭДО, ЭПД и EDI',
-        label: 'Премиум поддержка ЭДО, ЭПД и EDI',
-        mpspGroup: 'Премиум поддержка ЭДО, ЭПД и EDI',
-        employeeGroups: ['Премиум поддержка ЭДО, ЭПД и EDI'],
-        eventDepts: ['Премиум поддержка ЭДО, ЭПД и EDI'],
-      },
-    ],
-  },
 ];
 
 export const DEFAULT_DIRECTION_ID = 'edo';
@@ -186,6 +186,13 @@ export function normalizeLineId(value, directionId = 'all') {
 
 export function getOverviewLine(lineId) {
   return OVERVIEW_LINES.find((line) => line.id === lineId) || OVERVIEW_LINES[0];
+}
+
+/** Линия каталога «Направление → Линия» по ключу мониторируемой чатовой линии. */
+export function getOverviewLineByChatKey(chatLineKey) {
+  const key = String(chatLineKey || '').trim();
+  if (!key) return null;
+  return OVERVIEW_LINES.find((line) => line.chatLineKey && line.chatLineKey === key) || null;
 }
 
 export function getDirectionLabel(directionId) {
