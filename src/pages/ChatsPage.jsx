@@ -14,7 +14,6 @@ import {
   AlertTriangle,
   ArrowDownRight,
   ArrowLeft,
-  ArrowLeftRight,
   ArrowUpRight,
   Check,
   CheckCircle2,
@@ -38,7 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import { CHAT_METRICS, CHAT_METRIC_KEYS } from '../lib/constants';
-import { handoffMeta, summarizeOperatorDay } from '../lib/analytics';
+import { summarizeOperatorDay } from '../lib/analytics';
 import {
   PERIOD_OPTIONS, anchorFromDay, anchorToDay, buildCoverageIntervals, buildEventTimelineSnapshots,
   buildRangeSeries, chartStepMinutesForDays, monthLabelRu, rangeDaysCount, rangeForAnchor,
@@ -95,12 +94,14 @@ const TIMING_TARGET_LABELS = {
   solution: '20 мин',
 };
 
-const HANDOFF_FILTERS = [
-  { key: 'all', label: 'Все' },
-  { key: 'return', label: 'Возвраты' },
-  { key: 'retake', label: 'Перехваты' },
-  { key: 'transfer', label: 'Передачи' },
-  { key: 'resume', label: 'Возобновления' },
+const TIME_STATUS_OPTIONS = [
+  { value: '', label: 'Все статусы' },
+  { value: 'closed', label: 'Завершено' },
+  { value: 'transferred', label: 'Передан' },
+  { value: 'resumed', label: 'Возобновлён' },
+  { value: 'answered', label: 'Отвеченные' },
+  { value: 'unanswered', label: 'Неотвеченные' },
+  { value: 'new', label: 'Новые' },
 ];
 
 const DETAIL_STATUSES = [
@@ -502,14 +503,13 @@ function timingSolutionTitle(t) {
 
 function SolutionDisplay({ timing }) {
   if (!timing) return <>—</>;
-  const transferred = timing.status === 'transferred';
   if (timing.noReply) {
-    // Взял чат, не ответил клиенту и передал дальше: в колонке «Решение»
-    // показываем только «передал» без времени решения (решение = 0).
-    if (transferred) {
+    // Взял чат, не ответил клиенту и передал/вернул дальше: статус уже
+    // показан в столбце «Статус», дублирующую приписку «передал» не выводим.
+    if (timing.status === 'transferred') {
       return (
         <span className="solution-value">
-          <span className="solution-note is-transfer">передал</span>
+          <span className="muted">—</span>
         </span>
       );
     }
@@ -524,7 +524,6 @@ function SolutionDisplay({ timing }) {
   return (
     <span className="solution-value">
       <span>{fmtDuration(timing.solutionSec)}</span>
-      {transferred ? <span className="solution-note is-transfer">передал</span> : null}
     </span>
   );
 }
@@ -995,10 +994,10 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const [selectedEmployees, setSelectedEmployees] = usePersistentState('chats.selectedEmployees', []);
   const [metrics, setMetrics] = usePersistentState('chats.metrics', DEFAULT_METRICS);
   const [topMode, setTopMode] = usePersistentState('chats.topMode', 'completed');
-  const [handoffKind, setHandoffKind] = usePersistentState('chats.handoffKind', 'all');
   const [detailStatus, setDetailStatus] = usePersistentState('chats.detailStatus', 'closed');
   const [expandedDetailChats, setExpandedDetailChats] = useState(() => new Set());
   const [timeFilters, setTimeFilters] = usePersistentState('chats.timeFilters', { reaction: '', iteration: '', solution: '' });
+  const [timeStatusFilter, setTimeStatusFilter] = usePersistentState('chats.timeStatusFilter', '');
   const [timeEmployeeFilter, setTimeEmployeeFilter] = usePersistentState('chats.timeEmployeeFilter', []);
   const [timeChatQuery, setTimeChatQuery] = usePersistentState('chats.timeChatQuery', '');
   const [detailChatQuery, setDetailChatQuery] = usePersistentState('chats.detailChatQuery', '');
@@ -1048,9 +1047,9 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     prevLineRef.current = effectiveLineKey;
     setGroup('');
     setSelectedEmployees([]);
-    setHandoffKind('all');
     setDetailStatus('closed');
     setTimeFilters({ reaction: '', iteration: '', solution: '' });
+    setTimeStatusFilter('');
     setTimeEmployeeFilter([]);
     setTimeChatQuery('');
     setDetailChatQuery('');
@@ -1092,7 +1091,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
 
   useEffect(() => {
     setTimeVisibleLimit(TIME_VISIBLE_INITIAL);
-  }, [rangeStart, rangeEnd, group, selectedEmployees, timeFilters, timeEmployeeFilter, timeChatQuery, effectiveLineKey]);
+  }, [rangeStart, rangeEnd, group, selectedEmployees, timeFilters, timeStatusFilter, timeEmployeeFilter, timeChatQuery, effectiveLineKey]);
 
   const rangeLabel = isSingleDay ? fmtDayLabel(rangeStart) : fmtRange(rangeStart, rangeEnd);
 
@@ -1962,6 +1961,13 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       if (!matches(t.reactionSec, timeFilters.reaction, TIMING_TARGETS.reaction)) return false;
       if (!matches(t.iterationSec, timeFilters.iteration, TIMING_TARGETS.iteration)) return false;
       if (!matches(t.solutionSec, timeFilters.solution, TIMING_TARGETS.solution)) return false;
+      if (timeStatusFilter) {
+        if (timeStatusFilter === 'resumed') {
+          if (!t.resumed) return false;
+        } else if (String(t.status || '') !== timeStatusFilter) {
+          return false;
+        }
+      }
       if (timeEmployeeFilter.length && !timeEmployeeFilter.includes(t.operatorName)) return false;
       if (rawQuery) {
         const uuid = String(t.uuid || '').toLowerCase();
@@ -1974,7 +1980,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       }
       return true;
     });
-  }, [scopedTimings, timeFilters, timeEmployeeFilter, timeChatQuery]);
+  }, [scopedTimings, timeFilters, timeStatusFilter, timeEmployeeFilter, timeChatQuery]);
   const timeFilteredVisible = useMemo(
     () => timeFiltered.slice(0, timeVisibleLimit),
     [timeFiltered, timeVisibleLimit],
@@ -2111,26 +2117,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   }, [operatorDay]);
 
   const topOperators = topMode === 'workload' ? topWorkloadOperators : topCompletedOperators;
-
-  const handoffCounts = useMemo(() => {
-    const counts = { all: scopedHandoffs.length, return: 0, retake: 0, transfer: 0, resume: 0 };
-    for (const h of scopedHandoffs) {
-      if (counts[h.kind] != null) counts[h.kind] += 1;
-    }
-    return counts;
-  }, [scopedHandoffs]);
-
-  const filteredHandoffs = useMemo(
-    () => (handoffKind === 'all'
-      ? scopedHandoffs
-      : scopedHandoffs.filter((h) => h.kind === handoffKind)),
-    [scopedHandoffs, handoffKind],
-  );
-
-  const sortedHandoffs = useMemo(
-    () => [...filteredHandoffs].sort((a, b) => String(b.at || '').localeCompare(String(a.at || ''))),
-    [filteredHandoffs],
-  );
 
   // События «Передач и возобновлений» по чатам для бейджей в «Статусе»
   // «Детализации по времени» и «Детализации чатов». Возобновление в этих
@@ -3393,6 +3379,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               <table className="data-table closed-table">
                 <thead>
                   <tr>
+                    <th>Дата</th>
                     <th className="num">Время</th>
                     <th>Статус</th>
                     <th>Чат</th>
@@ -3416,12 +3403,16 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                     const isResumed = Boolean(item.hasResume);
                     const chatKey = String(item.id);
                     const expanded = Boolean(item.hasResume && expandedDetailChats.has(chatKey));
-                    const colSpan = showSolutionCol ? 8 : 7;
+                    const colSpan = showSolutionCol ? 9 : 8;
                     const detailChatUrl = item.uuid ? `https://online.saby.ru/consultations/${item.uuid}` : '';
+                    const detailDay = String(item.day || item.time || '').slice(0, 10) || timing?.day || '';
+                    const detailStatusCount = 1 + handoffBadges.length + (isResumed ? 1 : 0)
+                      + (Number(timing?.autoReplyCount) > 0 ? 1 : 0);
                     const isLastOpened = isSameChatTarget({ uuid: item.uuid, url: detailChatUrl, chatId: item.id }, lastOpenedChat);
                     return (
                       <Fragment key={`${item.status}-${item.id}-${item.time || ''}`}>
                         <tr className={[item.hasResume ? 'detail-resumed-row' : '', isLastOpened ? 'is-last-opened-row' : ''].filter(Boolean).join(' ')}>
+                          <td className="nowrap">{fmtDateShort(detailDay)}</td>
                           <td className="num nowrap">
                             <div className="detail-time-cell">
                               {item.hasResume ? (
@@ -3441,7 +3432,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                             </div>
                           </td>
                           <td>
-                            <div className="detail-status-cell">
+                            <div className={`detail-status-cell${detailStatusCount >= 4 ? ' is-two-col' : ''}`}>
                               <Badge tone={st.tone} dot>{st.label}</Badge>
                               {handoffBadges.map((badge) => (
                                 <span key={badge.key} title={badge.title}>
@@ -3533,12 +3524,17 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                                         const sSt = BASE_STATUS_META[t.status] || { label: t.status || '—', tone: 'neutral' };
                                         const sHandoffBadges = handoffBadgesForTiming(t, handoffsByChat.get(String(item.id)) || []);
                                         const isTransferred = t.status === 'transferred';
+                                        const sBaseHidden = isTransferred && sHandoffBadges.some((badge) => (
+                                          badge.label === 'Возврат в очередь' || badge.label === 'Передача'
+                                        ));
                                         const opSegment = Number(t.operatorSegment) || 1;
                                         const opSegmentsTotal = Number(t.operatorSegmentsTotal) || 1;
                                         const startRaw = opSegment === 1
                                           ? (t.sessionStartRaw || t.takenAt || '')
                                           : (t.takenAt || t.segmentEndRaw || '');
                                         const endRaw = t.segmentEndRaw || t.closedAt || t.lastMessageAt || '';
+                                        const sStatusCount = (sBaseHidden ? 0 : 1) + sHandoffBadges.length + (t.noReply ? 1 : 0)
+                                          + (Number(t.autoReplyCount) > 0 ? 1 : 0);
                                         return (
                                           <tr
                                             key={t.key || `${t.id}:${t.session || 1}:${opSegment}`}
@@ -3569,8 +3565,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                                               )}
                                             </td>
                                             <td>
-                                              <div className="detail-status-cell">
-                                                <Badge tone={sSt.tone} dot>{sSt.label}</Badge>
+                                              <div className={`detail-status-cell${sStatusCount >= 4 ? ' is-two-col' : ''}`}>
+                                                {!sBaseHidden ? <Badge tone={sSt.tone} dot>{sSt.label}</Badge> : null}
                                                 {sHandoffBadges.map((badge) => (
                                                   <span key={badge.key} title={badge.title}>
                                                     <Badge tone={badge.tone} dot>{badge.label}</Badge>
@@ -3869,41 +3865,54 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
         />
         <div className="scope-filters detail-filters time-detail-filters">
           <label className="select-wrap select-wrap-compact">
-            <span className="select-label">Реакция до 1 минуты</span>
             <select
               className="select"
               value={timeFilters.reaction}
               onChange={(e) => setTimeFilters((prev) => ({ ...prev, reaction: e.target.value }))}
+              aria-label="Реакция до 1 минуты"
             >
-              <option value="">Все</option>
+              <option value="">Реакция до 1 минуты</option>
               <option value="yes">Да</option>
               <option value="no">Нет</option>
             </select>
           </label>
           <label className="select-wrap select-wrap-compact">
-            <span className="select-label">Итерация до 5 минут</span>
             <select
               className="select"
               value={timeFilters.iteration}
               onChange={(e) => setTimeFilters((prev) => ({ ...prev, iteration: e.target.value }))}
+              aria-label="Итерация до 5 минут"
             >
-              <option value="">Все</option>
+              <option value="">Итерация до 5 минут</option>
               <option value="yes">Да</option>
               <option value="no">Нет</option>
             </select>
           </label>
           <label className="select-wrap select-wrap-compact">
-            <span className="select-label">Решение до 20 минут</span>
             <select
               className="select"
               value={timeFilters.solution}
               onChange={(e) => setTimeFilters((prev) => ({ ...prev, solution: e.target.value }))}
+              aria-label="Решение до 20 минут"
             >
-              <option value="">Все</option>
+              <option value="">Решение до 20 минут</option>
               <option value="yes">Да</option>
               <option value="no">Нет</option>
             </select>
           </label>
+          <div className="select-wrap select-wrap-compact">
+            <span className="select-label">Статус</span>
+            <select
+              className="select"
+              value={timeStatusFilter}
+              onChange={(e) => setTimeStatusFilter(e.target.value)}
+              aria-label="Статус"
+            >
+              {TIME_STATUS_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </div>
           <div className="select-wrap select-wrap-compact">
             <span className="select-label">Сотрудник</span>
             <EmployeeMultiSelect
@@ -3912,14 +3921,14 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               onChange={setTimeEmployeeFilter}
             />
           </div>
-          <div className="time-detail-search-wrap">
-            <div className="search-box time-detail-search">
+          <div className="time-detail-search-wrap detail-chat-search-wrap">
+            <div className="search-box time-detail-search detail-chat-search">
               <Link2 size={15} />
               <input
                 type="search"
                 value={timeChatQuery}
                 onChange={(e) => setTimeChatQuery(e.target.value)}
-                placeholder="Ссылка на чат: https://online.saby.ru/consultations/…"
+                placeholder="Ссылка на чат:"
                 title="Вставьте ссылку на чат вида https://online.saby.ru/consultations/<uuid> (или UUID / ID чата)"
                 aria-label="Поиск по ссылке на чат"
                 spellCheck={false}
@@ -3969,6 +3978,12 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                   {timeFilteredVisible.map((t) => {
                     const st = BASE_STATUS_META[t.status] || { label: t.status || '—', tone: 'neutral' };
                     const timeHandoffBadges = handoffBadgesForTiming(t, handoffsByChat.get(String(t.id)) || []);
+                    const timeBaseHidden = t.status === 'transferred' && timeHandoffBadges.some((badge) => (
+                      badge.label === 'Возврат в очередь' || badge.label === 'Передача'
+                    ));
+                    const timeStatusCount = (timeBaseHidden ? 0 : 1) + timeHandoffBadges.length
+                      + (t.resumed ? 1 : 0) + (t.noReply ? 1 : 0)
+                      + (Number(t.autoReplyCount) > 0 ? 1 : 0);
                     const timeChatUrl = t.uuid ? `https://online.saby.ru/consultations/${t.uuid}` : '';
                     const isLastOpened = isSameChatTarget({ uuid: t.uuid, url: timeChatUrl, chatId: t.id }, lastOpenedChat);
                     return (
@@ -4019,8 +4034,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                           )}
                         </td>
                         <td>
-                          <div className="detail-status-cell">
-                            <Badge tone={st.tone} dot>{st.label}</Badge>
+                          <div className={`detail-status-cell${timeStatusCount >= 4 ? ' is-two-col' : ''}`}>
+                            {!timeBaseHidden ? <Badge tone={st.tone} dot>{st.label}</Badge> : null}
                             {timeHandoffBadges.map((badge) => (
                               <span key={badge.key} title={badge.title}>
                                 <Badge tone={badge.tone} dot>{badge.label}</Badge>
@@ -4069,114 +4084,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
         )}
       </Card>
 
-      <Card className="table-card">
-        <CardHeader
-          title="Передачи и возобновления"
-          actions={
-            scopedHandoffs.length ? (
-              <div className="chip-row chip-row-tight">
-                {HANDOFF_FILTERS.map((f) => (
-                  <button
-                    key={f.key}
-                    type="button"
-                    className={`metric-chip ${handoffKind === f.key ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setHandoffKind(f.key);
-                    }}
-                  >
-                    {f.label} <span className="metric-chip-count">{handoffCounts[f.key] || 0}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null
-          }
-        />
-        {sortedHandoffs.length === 0 ? (
-          <EmptyState
-            title={scopedHandoffs.length ? 'Событий этого типа нет' : 'Событий пока нет'}
-            text={
-              scopedHandoffs.length
-                ? 'Выберите другой тип события или «Все».'
-                : 'Фоновый сбор регулярно сохраняет ID чатов у операторов и в очереди, а также реестр завершённых. Когда сотрудник вернёт чат в очередь, чат перейдёт к коллеге или ранее закрытый чат возобновится, здесь появится маркер с чатом, временем и участниками.'
-            }
-          />
-        ) : (
-          <>
-            <div className="table-wrap table-scroll table-scroll-handoff">
-              <table className="data-table handoff-table">
-                <thead>
-                  <tr>
-                    <th>Время</th>
-                    <th>Тип</th>
-                    <th>Чат</th>
-                    <th>От кого</th>
-                    <th>Кому</th>
-                    <th className="num">Ожидание</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sortedHandoffs.map((h) => {
-                    const meta = handoffMeta(h);
-                    return (
-                      <tr key={h.id || `${h.chatId}-${h.at}-${h.kind}`}>
-                        <td className="num nowrap">{fmtStamp(h.at)}</td>
-                        <td>
-                          <Badge tone={meta.tone} dot>{meta.label}</Badge>
-                        </td>
-                        <td>
-                          <span className="chat-id-chip" title={`Чат #${h.chatId}`}>#{h.chatId}</span>
-                        </td>
-                        <td>
-                          <div className="handoff-person">
-                            <span>{h.fromName || 'Очередь'}</span>
-                            {h.fromDept ? <span className="handoff-dept">{h.fromDept}</span> : null}
-                          </div>
-                        </td>
-                        <td>
-                          {h.toName ? (
-                            <div className="handoff-person">
-                              <span>
-                                {h.toName}
-                                {h.sameOperator ? <span className="muted"> (тот же)</span> : null}
-                              </span>
-                              {h.toDept ? <span className="handoff-dept">{h.toDept}</span> : null}
-                            </div>
-                          ) : (
-                            <span className="muted">Очередь</span>
-                          )}
-                        </td>
-                        <td className="num nowrap">{h.kind === 'retake' ? fmtWait(h.waitSecs) : '—'}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </Card>
 
-
-      <div className="page-note">
-        <Users size={14} />
-        Мониторинг ведётся по выбранной линии «{lineName}» (каналы: {activeLine?.channels?.length || dataset.chats.line?.channels?.length || 4}).
-        Сейчас в срезе: {fmtNum(operatorRows.length)} из {(lineData.operators || []).length} операторов линии;
-        сотрудники, у которых смена уже закончилась (нет активных чатов, только «Завершённые» за день),
-        в виджет «Операторы онлайн» не попадают. Детализация чатов строится по последнему срезу
-        выбранного периода: активные чаты и очередь — с ID, клиентом, каналом и статусом,
-        завершённые — по дате закрытия (`ByChannelsList`, `by_close + period`). Исторические данные
-        из chats_stats.csv (сентябрь) сохранены для сравнения и содержат только агрегаты.
-        {handoffsAll.length ? (
-          <span className="page-note-extra">
-            <ArrowLeftRight size={13} /> Передачи и возобновления: {fmtNum(handoffsAll.length)} событий в истории.
-          </span>
-        ) : null}
-        {rangeSnapshots.length === 0 ? (
-          <span className="page-note-extra">
-            <RotateCcw size={13} /> За выбранный период срезов нет.
-          </span>
-        ) : null}
-      </div>
 
       {collectOpen ? (
         <div

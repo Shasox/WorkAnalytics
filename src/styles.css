@@ -2682,6 +2682,15 @@ h1, h2, h3, p {
   align-items: center;
 }
 
+/* 4+ статусов/бейджей — не больше двух в строке, чтобы столбец не разрастался */
+.detail-status-cell.is-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  align-items: center;
+  justify-items: start;
+  gap: 4px;
+}
+
 .chat-id-link {
   text-decoration: none;
   cursor: pointer;
