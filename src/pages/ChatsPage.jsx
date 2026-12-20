@@ -3281,12 +3281,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                   const hasLive = st.polls > 0;
                   const hasClosedDetails = (o.closedChats?.length || 0) > 0;
                   const deptLabel = o.dept || (o.groupName && o.groupName !== 'Без группы' ? o.groupName : '');
-                  const operatorHasLastOpened = shownChats.some((id) => {
-                    const uuid = uuidForChat(id);
-                    return uuid && isSameChatTarget({ uuid, url: `https://online.saby.ru/consultations/${uuid}` }, lastOpenedChat);
-                  });
                   return (
-                    <tr key={o.uuid || o.op} className={operatorHasLastOpened ? 'is-last-opened-row' : undefined}>
+                    <tr key={o.uuid || o.op}>
                       <td>
                         <div className="person-cell">
                           <span className="avatar avatar-sm">{initials(o.op)}</span>

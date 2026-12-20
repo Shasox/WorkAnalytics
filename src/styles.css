@@ -10109,8 +10109,19 @@ a.is-last-opened-chat,
   box-shadow: inset 3px 0 0 #facc15, inset 0 1px 0 rgba(250, 204, 21, 0.28), inset 0 -1px 0 rgba(250, 204, 21, 0.28);
 }
 
-.operators-table tr.is-last-opened-row > td {
-  background: linear-gradient(90deg, rgba(250, 204, 21, 0.28) 0%, rgba(250, 204, 21, 0.16) 45%, rgba(250, 204, 21, 0.07) 100%) !important;
+/* «Операторы онлайн»: выделяется только конкретный чип чата в «Чаты в работе» */
+.operators-table .chat-id-chip.is-last-opened-chat,
+.operators-table .chat-id-link.is-last-opened-chat {
+  border-color: rgba(250, 204, 21, 0.72) !important;
+  color: #fef9c3 !important;
+  background: rgba(250, 204, 21, 0.24) !important;
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.24), 0 0 10px rgba(250, 204, 21, 0.16);
+}
+
+.operators-table .chat-id-link.is-last-opened-chat:hover {
+  border-color: rgba(250, 204, 21, 0.9) !important;
+  color: #fffbeb !important;
+  background: rgba(250, 204, 21, 0.32) !important;
 }
 
 .top-operators-card {
