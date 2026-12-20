@@ -626,6 +626,90 @@ function calcTimeMetric(list, key, target = null) {
   return { count: values.length, avg, median, max: sorted[sorted.length - 1], met, pct };
 }
 
+const TIME_METRIC_KEYS = ['reaction', 'iteration', 'iterationCount', 'solution'];
+
+/** Полный набор метрик для карточек времени по выборке таймингов. */
+function calcTimeMetrics(list) {
+  let clientTotalSec = 0;
+  let clientTotalCount = 0;
+  let clientSessionCount = 0;
+  const clientSessionAvgs = [];
+  for (const t of list || []) {
+    const cnt = Number(t.clientResponseCount) || 0;
+    const total = Number(t.clientResponseTotalSec);
+    if (cnt > 0 && Number.isFinite(total) && total >= 0) {
+      clientTotalSec += total;
+      clientTotalCount += cnt;
+      clientSessionCount += 1;
+    } else if (t.clientResponseSec != null && Number.isFinite(Number(t.clientResponseSec))) {
+      clientSessionAvgs.push(Number(t.clientResponseSec));
+      clientSessionCount += 1;
+    }
+  }
+  let clientResponseAvg = null;
+  if (clientTotalCount > 0) clientResponseAvg = clientTotalSec / clientTotalCount;
+  else if (clientSessionAvgs.length) {
+    clientResponseAvg = clientSessionAvgs.reduce((a, b) => a + b, 0) / clientSessionAvgs.length;
+  }
+  return {
+    reaction: calcTimeMetric(list, 'reactionSec', TIMING_TARGETS.reaction),
+    iteration: calcTimeMetric(list, 'iterationSec', TIMING_TARGETS.iteration),
+    iterationCount: calcTimeMetric(list, 'iterationsCount'),
+    solution: calcTimeMetric(list, 'solutionSec', TIMING_TARGETS.solution),
+    clientResponse: {
+      avg: clientResponseAvg,
+      count: clientTotalCount || clientSessionAvgs.length,
+      sessions: clientSessionCount,
+    },
+  };
+}
+
+/**
+ * Несколько сотрудников в «Детализации по времени»: среднее время считается
+ * как среднее между сотрудниками — сначала метрика по каждому сотруднику
+ * отдельно, затем значения усредняются между сотрудниками (не по объединённой
+ * выборке сессий). Для блока цели met/count суммируются по сотрудникам.
+ */
+function averageTimeMetricsByEmployees(metricsList) {
+  const list = (metricsList || []).filter(Boolean);
+  const aggregated = {};
+  for (const key of TIME_METRIC_KEYS) {
+    const entries = list.map((m) => m[key]).filter((m) => m && m.count > 0);
+    if (!entries.length) {
+      aggregated[key] = { count: 0, avg: null, median: null, max: null, met: 0, pct: null };
+      continue;
+    }
+    const meanOf = (field) => {
+      const vals = entries
+        .map((m) => m[field])
+        .filter((v) => v != null && Number.isFinite(Number(v)))
+        .map(Number);
+      return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+    };
+    const count = entries.reduce((sum, m) => sum + (Number(m.count) || 0), 0);
+    const met = entries.reduce((sum, m) => sum + (Number(m.met) || 0), 0);
+    aggregated[key] = {
+      count,
+      avg: meanOf('avg'),
+      median: meanOf('median'),
+      max: entries.reduce((mx, m) => Math.max(mx, Number(m.max) || 0), 0),
+      met: entries[0].met != null ? met : null,
+      pct: entries[0].pct != null && count > 0 ? Math.round((met / count) * 100) : null,
+    };
+  }
+  const clientEntries = list
+    .map((m) => m.clientResponse)
+    .filter((c) => c && c.avg != null && Number.isFinite(Number(c.avg)));
+  const clientResponse = {
+    avg: clientEntries.length
+      ? clientEntries.reduce((sum, c) => sum + Number(c.avg), 0) / clientEntries.length
+      : null,
+    count: clientEntries.reduce((sum, c) => sum + (Number(c.count) || 0), 0),
+    sessions: clientEntries.reduce((sum, c) => sum + (Number(c.sessions) || 0), 0),
+  };
+  return { ...aggregated, clientResponse };
+}
+
 function GroupSelect({ value, groups, onChange, ariaLabel = 'Группа' }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -1689,40 +1773,32 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     return [...names].sort((a, b) => a.localeCompare(b, 'ru'));
   }, [chatTimings, timeEmployeeFilter]);
 
+  // Карточки времени: при выборе сотрудника(ов) в «Детализации по времени»
+  // показывается время выбранного сотрудника, а для нескольких — среднее между
+  // сотрудниками (сначала метрика по каждому, затем среднее значений).
   const timeMetrics = useMemo(() => {
-    let clientTotalSec = 0;
-    let clientTotalCount = 0;
-    let clientSessionCount = 0;
-    const clientSessionAvgs = [];
-    for (const t of scopedTimings) {
-      const cnt = Number(t.clientResponseCount) || 0;
-      const total = Number(t.clientResponseTotalSec);
-      if (cnt > 0 && Number.isFinite(total) && total >= 0) {
-        clientTotalSec += total;
-        clientTotalCount += cnt;
-        clientSessionCount += 1;
-      } else if (t.clientResponseSec != null && Number.isFinite(Number(t.clientResponseSec))) {
-        clientSessionAvgs.push(Number(t.clientResponseSec));
-        clientSessionCount += 1;
-      }
+    const selected = timeEmployeeFilter.filter(Boolean);
+    if (selected.length === 0) {
+      return { ...calcTimeMetrics(scopedTimings), selectedCount: 0, multi: false };
     }
-    let clientResponseAvg = null;
-    if (clientTotalCount > 0) clientResponseAvg = clientTotalSec / clientTotalCount;
-    else if (clientSessionAvgs.length) {
-      clientResponseAvg = clientSessionAvgs.reduce((a, b) => a + b, 0) / clientSessionAvgs.length;
+    if (selected.length === 1) {
+      const list = scopedTimings.filter((t) => t.operatorName === selected[0]);
+      return { ...calcTimeMetrics(list), selectedCount: 1, multi: false };
     }
+    const perEmployee = selected.map((name) => calcTimeMetrics(
+      scopedTimings.filter((t) => t.operatorName === name),
+    ));
     return {
-      reaction: calcTimeMetric(scopedTimings, 'reactionSec', TIMING_TARGETS.reaction),
-      iteration: calcTimeMetric(scopedTimings, 'iterationSec', TIMING_TARGETS.iteration),
-      iterationCount: calcTimeMetric(scopedTimings, 'iterationsCount'),
-      solution: calcTimeMetric(scopedTimings, 'solutionSec', TIMING_TARGETS.solution),
-      clientResponse: {
-        avg: clientResponseAvg,
-        count: clientTotalCount || clientSessionAvgs.length,
-        sessions: clientSessionCount,
-      },
+      ...averageTimeMetricsByEmployees(perEmployee),
+      selectedCount: selected.length,
+      multi: true,
     };
-  }, [scopedTimings]);
+  }, [scopedTimings, timeEmployeeFilter]);
+  const timeHint = (metric) => {
+    if (!metric.count) return 'нет данных за период';
+    if (timeMetrics.multi) return `среднее по ${timeMetrics.selectedCount} сотр.`;
+    return `медиана ${fmtDuration(metric.median)}`;
+  };
 
   const timeFiltered = useMemo(() => {
     const matches = (value, mode, limit) => {
@@ -3382,11 +3458,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           icon={Clock}
           sticker
           color="#60a5fa"
-          hint={
-            timeMetrics.reaction.count
-              ? `медиана ${fmtDuration(timeMetrics.reaction.median)}`
-              : 'нет данных за период'
-          }
+          hint={timeHint(timeMetrics.reaction)}
           footer={timeMetrics.reaction.count ? (
             <div className="timing-goal">
               <div className="timing-goal-head">
@@ -3413,11 +3485,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           icon={RotateCcw}
           sticker
           color="#fbbf24"
-          hint={
-            timeMetrics.iteration.count
-              ? `медиана ${fmtDuration(timeMetrics.iteration.median)}`
-              : 'нет данных за период'
-          }
+          hint={timeHint(timeMetrics.iteration)}
           footer={timeMetrics.iteration.count ? (
             <div className="timing-goal">
               <div className="timing-goal-head">
@@ -3444,11 +3512,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           icon={CheckCircle2}
           sticker
           color="#34d399"
-          hint={
-            timeMetrics.solution.count
-              ? `медиана ${fmtDuration(timeMetrics.solution.median)}`
-              : 'нет данных за период'
-          }
+          hint={timeHint(timeMetrics.solution)}
           footer={timeMetrics.solution.count ? (
             <div className="timing-goal">
               <div className="timing-goal-head">
