@@ -5,8 +5,8 @@
  *   1. Время решения ............. 20%  цель ≤ 20 мин; доля сессий в цели × 20
  *   2. Время итерации ............ 15%  цель ≤ 5 мин;  доля сессий в цели × 15
  *   3. Время реакции ............. 15%  цель ≤ 1 мин;  доля сессий в цели × 15
- *   4. Возобновлённые чаты ....... 10%  цель ≤ 5% от поступивших уникальных чатов
- *                                        за день; при превышении — 10 × (5% / факт).
+ *   4. Возобновлённые чаты ....... 10%  цель ≤ 10% от поступивших уникальных чатов
+ *                                        за день; при превышении — 10 × (10% / факт).
  *                                        В детализации реопен относится к сотруднику,
  *                                        который консультировал клиента перед
  *                                        возобновлением (последний ответ до реопена)
@@ -97,9 +97,9 @@ export const MPSP_INDICATOR_DEFS = [
     key: 'resumed',
     title: 'Возобновлённые чаты',
     weight: 10,
-    targetLabel: '≤ 5%',
+    targetLabel: '≤ 10%',
     scoring: 'target_ratio',
-    targetPct: 5,
+    targetPct: 10,
   },
   {
     key: 'iterations',
@@ -517,8 +517,8 @@ function buildTargetRatioIndicator(def, { count, met }) {
   const hasData = count > 0;
   const actual = hasData ? met / count : null;
   const targetRatio = def.targetPct / 100;
-  // Цель «не более 5%»: при факте ≤ 5% вес получен полностью; при
-  // превышении — пропорциональное снижение target / факт.
+  // Цель «не более targetPct%» (меньше — лучше): при факте ≤ цели вес
+  // получен полностью; при превышении — пропорциональное снижение цель / факт.
   const achievement = !hasData
     ? 0
     : actual <= targetRatio
@@ -1203,6 +1203,48 @@ function saveMpspSnapshot(snapshot) {
   return snapshot;
 }
 
+function totalFromIndicators(indicators) {
+  return round1((indicators || []).reduce(
+    (sum, ind) => sum + (Number(ind?.earnedExact) || Number(ind?.earned) || 0),
+    0,
+  ));
+}
+
+/**
+ * Снимки schema 8, сохранённые до смены цели «Возобновлённых чатов» (было ≤ 5%,
+ * стало ≤ 10%), пересчитываются под актуальную цель: факт (met/count) не
+ * меняется, пересчитываются вклад, процент достижения и итог. Идемпотентно.
+ */
+function migrateResumedTargetInScope(scope) {
+  if (!scope || !Array.isArray(scope.indicators)) return false;
+  const ind = scope.indicators.find((item) => item?.key === 'resumed');
+  if (!ind) return false;
+  const def = MPSP_INDICATOR_DEFS.find((item) => item.key === 'resumed');
+  if (!def) return false;
+  if (
+    Number(ind.targetPct) === def.targetPct
+    && ind.targetLabel === def.targetLabel
+    && Number(ind.weight) === def.weight
+  ) {
+    return false;
+  }
+  Object.assign(ind, buildTargetRatioIndicator(def, {
+    count: Number(ind.count) || 0,
+    met: Number(ind.met) || 0,
+  }));
+  scope.total = totalFromIndicators(scope.indicators);
+  return true;
+}
+
+function migrateResumedTarget(snapshot) {
+  let changed = migrateResumedTargetInScope(snapshot);
+  for (const group of Object.values(snapshot?.groups || {})) {
+    if (migrateResumedTargetInScope(group)) changed = true;
+  }
+  if (changed) snapshot.total = totalFromIndicators(snapshot.indicators);
+  return changed;
+}
+
 /**
  * Гарантирует наличие зафиксированных снимков МПСП для всех закрытых дней
  * линии. Уже существующие файлы не перезаписываются. Если KPI-снимка ещё нет,
@@ -1214,6 +1256,14 @@ export function ensureMpspSnapshots({
   employeeGroups = [], warnings = [], now = new Date(),
 }) {
   const existing = loadMpspSnapshots();
+  // Цель «Возобновлённых чатов» изменена на ≤ 10% — пересчитываем вклад в уже
+  // сохранённых снимках (факт met/count остаётся прежним).
+  for (const [day, snap] of existing) {
+    if (migrateResumedTarget(snap)) {
+      saveMpspSnapshot(snap);
+      existing.set(day, snap);
+    }
+  }
   // Показатели зафиксированных снимков не перезаписываем, но эвристику
   // покрытия дня для календаря пересчитываем по актуальным таймингам.
   for (const [day, snap] of existing) {

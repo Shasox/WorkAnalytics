@@ -227,6 +227,8 @@ export function buildMpspDetailRows(dayScopes = []) {
         weight: ind.weight,
         targetLabel: ind.targetLabel,
         scoring: ind.scoring || null,
+        ...(ind.target != null ? { target: Number(ind.target) } : {}),
+        ...(ind.targetPct != null ? { targetPct: Number(ind.targetPct) } : {}),
       }));
     }
     const fgInd = indicators.find((ind) => ind.key === 'fg') || null;
@@ -307,7 +309,10 @@ export function buildMpspDetailRows(dayScopes = []) {
         const actual = Math.max(0, Math.min(1, met / count));
         let achievement = actual;
         if (def.scoring === 'target_ratio') {
-          const targetRatio = (Number(def.targetPct) || 5) / 100;
+          // Цель «не более X%» (меньше — лучше): при факте ≤ цели — 100%,
+          // при превышении — пропорциональное снижение цель / факт.
+          const fallbackTargetPct = def.key === 'resumed' ? 10 : 5;
+          const targetRatio = (Number(def.targetPct) || fallbackTargetPct) / 100;
           achievement = actual <= targetRatio ? 1 : Math.min(1, targetRatio / Math.max(actual, 1e-9));
         }
         let cell = entry.perIndicator.get(def.key);
