@@ -3595,6 +3595,12 @@ h1, h2, h3, p {
   color: var(--muted);
 }
 
+.upload-dropzone-formats {
+  font-size: 11px;
+  color: var(--muted-2);
+  text-align: center;
+}
+
 .collect-meta-row {
   display: flex;
   flex-wrap: wrap;
@@ -6580,6 +6586,53 @@ h1, h2, h3, p {
   -webkit-user-select: none;
 }
 
+.dynamics-chart-box,
+.dynamics-chart-box * {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dynamics-chart-box svg:focus,
+.dynamics-chart-box svg:focus-visible,
+.dynamics-chart-box svg *:focus,
+.dynamics-chart-box .recharts-wrapper:focus,
+.dynamics-chart-box .recharts-surface:focus,
+.dynamics-chart-box [tabindex]:focus {
+  outline: none !important;
+}
+
+.dynamics-trend-btn {
+  width: 33px;
+  height: 33px;
+  flex: 0 0 33px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 11px;
+  border: 1px solid var(--border-strong);
+  background: #131c36;
+  color: #aeb9d6;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+.dynamics-trend-btn:hover:not(:disabled) {
+  border-color: rgba(124, 140, 255, 0.55);
+  background: rgba(124, 140, 255, 0.12);
+  color: #eef2ff;
+}
+
+.dynamics-trend-btn.is-active {
+  border-color: rgba(124, 140, 255, 0.68);
+  background: rgba(124, 140, 255, 0.22);
+  color: #eef2ff;
+  box-shadow: 0 0 0 2px rgba(124, 140, 255, 0.12);
+}
+
+.dynamics-trend-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
 .dynamics-filters {
   align-items: center;
   gap: 8px;
@@ -7122,6 +7175,51 @@ h1, h2, h3, p {
 
 /* Ссылка «Открыть KPI-раздел Saby» и формула прижаты к низу карточки:
    ссылка — непосредственно над сворачиваемым блоком «Как считается итог МПСП». */
+.mpsp-hover-readout {
+  min-height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: rgba(12, 19, 39, 0.35);
+  color: #c7d0e6;
+  font-size: 11.5px;
+  line-height: 1.25;
+  text-align: center;
+  pointer-events: none;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.mpsp-hover-readout.is-active {
+  border-color: rgba(124, 140, 255, 0.22);
+  background: rgba(124, 140, 255, 0.12);
+  color: #eef2ff;
+}
+
+.mpsp-hover-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.mpsp-hover-name {
+  color: #c7d0e6;
+}
+
+.mpsp-hover-value {
+  font-weight: 700;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
+.mpsp-hover-hint {
+  color: var(--muted-2);
+}
+
 .mpsp-chart-footer {
   display: flex;
   flex-direction: column;

@@ -964,6 +964,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
   const [mpspPeriod, setMpspPeriod] = usePersistentState('overview.mpspPeriod', null);
   const [mpspDetailIndicator, setMpspDetailIndicator] = useState(null);
   const [mpspDrill, setMpspDrill] = useState(null);
+  const [mpspHoverKey, setMpspHoverKey] = useState(null);
 
   const resetMpspDetailState = () => {
     setMpspDetailIndicator(null);
@@ -1113,6 +1114,9 @@ export default function OverviewPage({ dataset, onNavigate }) {
         }]
       : []),
   ];
+  const mpspHoverItem = mpspHoverKey
+    ? mpspChartData.find((item) => item.key === mpspHoverKey) || null
+    : null;
 
   if (!period || !summary) {
     return (
@@ -1318,19 +1322,13 @@ export default function OverviewPage({ dataset, onNavigate }) {
                       paddingAngle={mpspChartData.length > 1 ? 1.6 : 0}
                       cornerRadius={4}
                       stroke="none"
+                      onMouseEnter={(_, index) => setMpspHoverKey(mpspChartData[index]?.key || null)}
+                      onMouseLeave={() => setMpspHoverKey(null)}
                     >
                       {mpspChartData.map((entry) => (
                         <Cell key={entry.key} fill={entry.fill} />
                       ))}
                     </Pie>
-                    <Tooltip
-                      content={(
-                        <ChartTooltip
-                          title="Вклад показателей МПСП"
-                          valueFormatter={(value) => fmtScore(value)}
-                        />
-                      )}
-                    />
                   </PieChart>
                 </ResponsiveContainer>
                 <div className="mpsp-center" aria-label={`Итог МПСП ${fmtScore(mpspAverage.total)} процентов`}>
@@ -1339,6 +1337,25 @@ export default function OverviewPage({ dataset, onNavigate }) {
                   <div className="mpsp-total-sub">{fmtScore(mpspEarnedExact)} из 100</div>
                 </div>
               </div>
+              </div>
+
+              <div
+                className={`mpsp-hover-readout ${mpspHoverItem ? 'is-active' : ''}`}
+                aria-live="polite"
+              >
+                {mpspHoverItem ? (
+                  <>
+                    <span className="mpsp-hover-dot" style={{ background: mpspHoverItem.fill }} />
+                    <span className="mpsp-hover-name">{mpspHoverItem.name}</span>
+                    <span className="mpsp-hover-value" title="Вклад показателя в итог МПСП">
+                      {fmtScore(mpspHoverItem.value)}
+                    </span>
+                  </>
+                ) : (
+                  <span className="mpsp-hover-hint">
+                    Наведите на сегмент, чтобы увидеть вклад показателя
+                  </span>
+                )}
               </div>
 
               <div className="mpsp-chart-footer">

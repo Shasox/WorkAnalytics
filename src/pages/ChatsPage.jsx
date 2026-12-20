@@ -32,6 +32,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  TrendingUp,
   Upload,
   Users,
   X,
@@ -1172,6 +1173,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const [chartPanning, setChartPanning] = useState(false);
   const [chartTimeFrom, setChartTimeFrom] = usePersistentState('chats.chartTimeFrom', '');
   const [chartTimeTo, setChartTimeTo] = usePersistentState('chats.chartTimeTo', '');
+  const [trendEnabled, setTrendEnabled] = usePersistentState('chats.trendEnabled', false);
   const chartBoxRef = useRef(null);
   const chartPanDragRef = useRef(null);
   const operatorsScrollRef = useRef(null);
@@ -1937,6 +1939,41 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     const start = Math.round(Math.min(1, Math.max(0, chartPan)) * maxStart);
     return { data: chartFilteredData.slice(start, start + count), start, end: start + count, count };
   }, [chartFilteredData, chartZoom, chartPan, chartZoomAvailable]);
+
+  // Линия тренда «Динамики показателей»: линейная регрессия по каждой
+  // выбранной линейной метрике (кроме «Завершённых» — они показаны барами/
+  // свечами) на текущем видимом окне графика (с учётом фильтра времени и
+  // масштабирования). Значения кладём в отдельные поля trend_<metric>.
+  const trendData = useMemo(() => {
+    const rows = chartWindow.data;
+    const activeMetrics = (metrics || []).filter((m) => m !== 'completed');
+    if (!trendEnabled || rows.length < 2 || !activeMetrics.length) {
+      return { rows, metrics: [] };
+    }
+    const nextRows = rows.map((row) => ({ ...row }));
+    const trendMetrics = [];
+    for (const metric of activeMetrics) {
+      const points = [];
+      for (let i = 0; i < rows.length; i += 1) {
+        const value = Number(rows[i]?.[metric]);
+        if (Number.isFinite(value)) points.push([i, value]);
+      }
+      if (points.length < 2) continue;
+      const n = points.length;
+      const sumX = points.reduce((sum, [x]) => sum + x, 0);
+      const sumY = points.reduce((sum, [, y]) => sum + y, 0);
+      const sumXY = points.reduce((sum, [x, y]) => sum + x * y, 0);
+      const sumXX = points.reduce((sum, [x]) => sum + x * x, 0);
+      const denom = n * sumXX - sumX * sumX;
+      const slope = Math.abs(denom) > 1e-9 ? (n * sumXY - sumX * sumY) / denom : 0;
+      const intercept = (sumY - slope * sumX) / n;
+      for (let i = 0; i < rows.length; i += 1) {
+        nextRows[i][`trend_${metric}`] = slope * i + intercept;
+      }
+      trendMetrics.push(metric);
+    }
+    return { rows: nextRows, metrics: trendMetrics };
+  }, [trendEnabled, chartWindow.data, metrics]);
 
   useEffect(() => {
     setChartZoom(1);
@@ -3028,6 +3065,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   );
   const hasCompletedMetric = metrics.includes('completed');
   const lineMetrics = metrics.filter((m) => m !== 'completed');
+  const trendAvailable = chartWindow.data.length >= 2 && lineMetrics.length > 0;
   const showCompletedCandles = hasCompletedMetric && isSingleDay;
   const showCompletedBars = hasCompletedMetric && !isSingleDay;
   const eventDaysLabel = eventTimelineDays.length === 1
@@ -3038,7 +3076,10 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     : gapTimelineDays.map((d) => `${d.slice(8, 10)}.${d.slice(5, 7)}`).join(', ');
   const showWorkBaseline = hasCompletedMetric && !metrics.includes('inProgress');
   const dynamicsTooltip = (props) => {
-    const payload = (props?.payload || []).filter((item) => item?.dataKey !== 'completedCandleBase');
+    const payload = (props?.payload || []).filter((item) => {
+      const key = String(item?.dataKey || '');
+      return key !== 'completedCandleBase' && !key.startsWith('trend_');
+    });
     return <ChartTooltip {...props} payload={payload} title={seriesTitle(props)} />;
   };
 
@@ -3082,6 +3123,25 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
               onGroupChange={handleGroupChange}
               onEmployeesChange={setSelectedEmployees}
             />
+            <button
+              type="button"
+              className={`dynamics-trend-btn ${trendEnabled ? 'is-active' : ''}`}
+              onClick={() => setTrendEnabled((prev) => !prev)}
+              disabled={!trendAvailable}
+              aria-pressed={trendEnabled}
+              title={
+                trendAvailable
+                  ? (trendEnabled
+                    ? 'Скрыть линию тренда'
+                    : 'Построить линию тренда по выбранным показателям')
+                  : 'Линия тренда доступна, когда выбран линейный показатель и есть минимум две точки'
+              }
+              aria-label={trendEnabled
+                ? 'Скрыть линию тренда на диаграмме'
+                : 'Построить линию тренда на диаграмме'}
+            >
+              <TrendingUp size={15} />
+            </button>
             <div className="dynamics-chip-row">
             <div className="dynamics-chip-metrics">
             {CHAT_METRIC_KEYS.map((key) => {
@@ -3229,7 +3289,8 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
             ) : null}
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
-                data={chartWindow.data}
+                accessibilityLayer={false}
+                data={trendData.rows}
                 margin={{ top: chartZoom > 1 && chartZoomAvailable ? 30 : 12, right: showCompletedBars ? 2 : 16, bottom: 0, left: -14 }}
               >
                 <CartesianGrid vertical={false} stroke="rgba(148,163,184,0.12)" />
@@ -3270,6 +3331,22 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                     strokeWidth={2.2}
                     dot={!isSingleDay && chartFilteredData.length <= 60 ? { r: 2.5, strokeWidth: 0, fill: CHAT_METRICS[m].color } : false}
                     activeDot={{ r: 4, strokeWidth: 0, fill: CHAT_METRICS[m].color }}
+                    isAnimationActive={false}
+                  />
+                ))}
+                {trendEnabled && trendData.metrics.map((m) => (
+                  <Line
+                    key={`trend-${m}`}
+                    yAxisId="left"
+                    type="linear"
+                    dataKey={`trend_${m}`}
+                    name={`${CHAT_METRICS[m].label} · тренд`}
+                    stroke={CHAT_METRICS[m].color}
+                    strokeWidth={1.6}
+                    strokeDasharray="6 4"
+                    strokeOpacity={0.78}
+                    dot={false}
+                    activeDot={false}
                     isAnimationActive={false}
                   />
                 ))}
@@ -4229,7 +4306,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                     {collectMode === 'choose'
                       ? 'Выберите действие: загрузить исторические данные или выгрузить отчёт за период'
                       : collectMode === 'upload'
-                        ? 'Загрузить данные · анализ XML / XLS(X) и печатных форм Saby'
+                        ? 'Загрузить данные'
                         : 'Выгрузить отчёт за период'}
                   </div>
                 </div>
@@ -4280,15 +4357,6 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
 
             {collectMode === 'upload' ? (
               <div className="collect-body">
-                <div className="collect-hint">
-                  Поддерживаются <b>.xml</b> и <b>.xls / .xlsx</b> (до 25 МБ): таблицы Excel, SpreadsheetML,
-                  HTML/CSV-экспорт и печатная форма Saby <b>«Список чатов»</b> (Дата, Оператор, Время в очереди/
-                  решения, Взята/Завершена/Ответ оператора, Чат, Оценка и др.). Файл разбирается, колонки
-                  анализируются; если распознана схема срезов операторов — данные загружаются в историю и
-                  пересобирается дашборд. Для печатной формы «Список чатов» отсутствующие в ней метрики
-                  (время итерации, количество итераций, сессии/возобновления, ожидание клиента) дополняются
-                  анализом чата по ссылке через Saby EventsList; если чат недоступен — берутся данные формы.
-                </div>
                 <label className="upload-dropzone">
                   <input
                     type="file"
@@ -4305,11 +4373,10 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                       ? `${fmtFileSize(uploadFile.size)} · нажмите, чтобы выбрать другой файл`
                       : 'Нажмите для выбора файла'}
                   </span>
+                  <span className="upload-dropzone-formats">
+                    Форматы: .xml, .xls, .xlsx, .csv · до 25 МБ
+                  </span>
                 </label>
-                <div className="collect-meta-row">
-                  <span>Линия для неразмеченных строк: <b>{lineName}</b></span>
-                  <span>Период данных определяется по датам в файле</span>
-                </div>
                 {uploadError ? (
                   <div className="collect-error">
                     <AlertTriangle size={14} /> {uploadError}
