@@ -9995,9 +9995,12 @@ h1, h2, h3, p {
   align-items: stretch;
   align-content: start;
   gap: var(--mpsp-detail-gap);
-  max-height: none;
-  overflow-y: visible;
-  padding-right: 0;
+  /* 2 полных ряда (4 карточки) + 48px подглядывающей третьей строки */
+  max-height: calc(var(--mpsp-detail-card-h) * 2 + var(--mpsp-detail-gap) + 48px);
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(124, 140, 255, 0.36) transparent;
 }
 
 .mpsp-detail-list::-webkit-scrollbar {
@@ -10071,7 +10074,7 @@ h1, h2, h3, p {
 @media (max-width: 720px) {
   .mpsp-detail-list {
     grid-template-columns: 1fr;
-    max-height: none;
+    max-height: calc(var(--mpsp-detail-card-h) * 4 + var(--mpsp-detail-gap) * 3 + 48px);
   }
 }
 
