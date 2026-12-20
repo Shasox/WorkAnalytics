@@ -8,6 +8,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { registerTasksApi } from './scripts/tasks-api.mjs';
 import { registerWorksApi } from './scripts/works-api.mjs';
+import { registerTelephonyApi } from './scripts/telephony-api.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const STATE_FILE = path.join(ROOT, 'data', 'saby-sync-state.json');
@@ -851,6 +852,8 @@ function dataApiPlugin() {
       registerTasksApi(server);
       // Задачи → Проработки: хранение в data/works/works.json, файлы в data/works/files/
       registerWorksApi(server);
+      // Телефония: живые линии, операторы, статусы и очереди из Saby
+      registerTelephonyApi(server);
 
       scheduleChatsSync(server);
       scheduleSabySync(server);
