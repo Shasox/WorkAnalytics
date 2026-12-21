@@ -674,6 +674,29 @@ function dataApiPlugin() {
                 return;
               }
               if (result.importedSnapshots > 0) {
+                // Исторический месяц может ещё не иметь месячного KPI-снимка Saby.
+                // Без него закрытые дни загрузки не фиксируются в МПСП с предупреждением
+                // «закрытые дни без KPI-снимка Saby». Догружаем такой месяц перед сборкой.
+                try {
+                  const kpiMod = await loadScriptModule('kpi-sync.mjs');
+                  const months = [...new Set(
+                    (result.importedDays || [])
+                      .map((day) => String(day || '').slice(0, 7))
+                      .filter((month) => /^\d{4}-\d{2}$/.test(month)),
+                  )].sort();
+                  const syncedMonths = [];
+                  for (const month of months) {
+                    const monthFile = path.join(kpiMod.KPI_MONTH_HISTORY_DIR, `${month}.json`);
+                    if (fs.existsSync(monthFile)) continue;
+                    await kpiMod.syncKpiMonthFromSaby({ month, logSuccess: false });
+                    syncedMonths.push(month);
+                  }
+                  if (syncedMonths.length) result.kpiMonthsSynced = syncedMonths;
+                } catch (kpiErr) {
+                  // Ошибка KPI не должна отменять импорт: sync-data покажет предупреждение
+                  // в warnings, а месяц можно догрузить через `npm run kpi:sync -- --months=ГГГГ-ММ`.
+                  result.kpiMonthSyncError = String(kpiErr?.message || kpiErr).slice(0, 300);
+                }
                 const rebuild = await runSyncDataOnce();
                 result.datasetRebuilt = rebuild.code === 0;
                 result.rebuildLog = String(rebuild.log || '').slice(-2000);
