@@ -36,11 +36,11 @@
 
 ### Изменено
 
-- **Остановлена фоновая выгрузка данных:** в `vite.config.js` отключены фоновый сбор чатов
-  (`CHATS_BACKGROUND_ENABLED = false`) и автоматическая синхронизация Saby
-  (`SABY_BACKGROUND_ENABLED = false`). Таймеры не запускаются, `/api/chats/status` и
-  `/api/saby/status` отдают `backgroundEnabled: false`, `nextRunAt: null`; ручные команды
-  `npm run chats:sync` / `npm run saby:sync` и кнопки обновления сохранены.
+- **Фоновая выгрузка данных включена:** в `vite.config.js` включены фоновый сбор чатов
+  (`CHATS_BACKGROUND_ENABLED = true`, первый срез через 4 с, далее каждую минуту) и
+  автоматическая синхронизация Saby (`SABY_BACKGROUND_ENABLED = true`, каждые 6 часов).
+  `/api/chats/status` и `/api/saby/status` отдают `backgroundEnabled: true` и `nextRunAt`;
+  ручные команды `npm run chats:sync` / `npm run saby:sync` и кнопки обновления также доступны.
 - **«Сводка» и «Чаты»: диаграммы, тренд и линии ЭДО:** у круговой диаграммы МПСП убран
   всплывающий tooltip, перекрывавший итог в центре, — при наведении на сегмент его название
   и вклад показываются в отдельной строке под диаграммой. Клик по «Динамике показателей»
