@@ -1551,8 +1551,11 @@ export default function OverviewPage({ dataset, onNavigate }) {
                     <div className="mpsp-detail-list">
                       {mpspDetailVisible.map((row) => {
                         const failed = row.loss > 0.0005;
-                        const rowIndicators = row.indicators.filter((ind) => ind.tone !== 'empty');
-                        const neutral = rowIndicators.length === 0;
+                        // Показываем все показатели МПСП, даже если у сотрудника
+                        // нет чатов за период; пустые значения отображаются как «—».
+                        const rowIndicators = row.indicators;
+                        const hasIndicatorData = rowIndicators.some((ind) => ind.tone !== 'empty');
+                        const neutral = !hasIndicatorData;
                         const rowClass = failed ? 'is-bad' : neutral ? 'is-empty' : 'is-good';
                         const fgStateLabel = row.fgStatus === 'met'
                           ? 'цель достигнута'
