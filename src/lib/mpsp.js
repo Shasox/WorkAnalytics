@@ -8,7 +8,8 @@
  *   - итог и вклад каждого показателя — среднее дневных значений;
  *   - факт показателя — среднее дневных фактических процентов;
  *   - детализация по сотрудникам — средний дневной вклад/недобор FG и CSAT
- *     и значения всех показателей МПСП по каждому сотруднику.
+ *     и значения всех показателей МПСП по каждому сотруднику, который в дни
+ *     периода обрабатывал чаты (сотрудники без чатов в МПСП не входят).
  *
  * FG: цель «не менее 90» (90 включительно) — 100%; 80 <= FG < 90 — 50%;
  * FG < 80 — 0%. CSAT: порог ≥ 4,5 (4,5 включительно).
@@ -241,18 +242,9 @@ export function buildMpspDetailRows(dayScopes = []) {
     fgPartialMin = Number(scope.kpi?.stats?.fg?.partialMin ?? fgInd?.partialMin ?? fgPartialMin);
     csatThreshold = Number(scope.kpi?.stats?.csat?.threshold ?? csatInd?.threshold ?? csatThreshold);
 
-    // Сотрудники с данными KPI за день; для снимков v4 — scope.employees,
-    // для старых/неполных данных — fallback на KPI-сотрудников скоупа.
-    const scopeEmployees = Array.isArray(scope.employees) && scope.employees.length
-      ? scope.employees
-      : (scope.kpi?.employees || []).map((emp) => ({
-        id: emp.id,
-        name: emp.name,
-        groupName: emp.groupName || null,
-        fg: emp.fg,
-        csat: emp.csat,
-        chat: null,
-      }));
+    // Только сотрудники, обрабатывавшие чаты в этот день (их сохраняет снимок
+    // МПСП начиная со схемы 10); остальные сотрудники в расчёт МПСП не входят.
+    const scopeEmployees = Array.isArray(scope.employees) ? scope.employees : [];
 
     for (const emp of scopeEmployees) {
       const fg = validNumber(emp.fg);
@@ -466,9 +458,9 @@ export function buildMpspDetailRows(dayScopes = []) {
         problemChats: entry.problemChats,
       };
     })
-    // Сначала сотрудники с чатовыми показателями за период (чтобы данные по
-    // таймингам были видны сразу), затем — по снижению итога и числу проблемных
-    // показателей. Сотрудники только с FG/CSAT остаются ниже с «—» по чатам.
+    // Сначала сотрудники со снижением итога (по величине снижения), затем —
+    // по числу проблемных показателей и вкладу. В снимках схемы 10 в детализации
+    // только сотрудники, обрабатывавшие чаты, поэтому пустых строк нет.
     .sort((a, b) => {
       const aHasChat = a.hasChatData ? 1 : 0;
       const bHasChat = b.hasChatData ? 1 : 0;

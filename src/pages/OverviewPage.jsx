@@ -1190,7 +1190,6 @@ export default function OverviewPage({ dataset, onNavigate }) {
   // вклад/недобор FG и CSAT; дни без данных в среднем не участвуют.
   const mpspDetail = buildMpspDetailRows(mpspDayScopes);
   const mpspDetailRows = mpspDetail.rows;
-  const mpspDetailChatRowsCount = mpspDetailRows.filter((row) => row.hasChatData).length;
   const mpspDetailFilterDefs = mpspDetail.indicatorDefs.map((def) => ({
     ...def,
     title: displayMpspIndicatorTitle(def.key, def.title),
@@ -1430,10 +1429,10 @@ export default function OverviewPage({ dataset, onNavigate }) {
                     Для возобновлённых чатов цель — не более 10%, для эскалаций на 2л — не более 5%
                     (меньше — лучше): при факте в пределах цели вклад полный, при превышении
                     он снижается пропорционально (цель / факт). Чатовые показатели считаются
-                    по сотрудникам с данными о времени решения, итерации и реакции (работающие
-                    с чатами); FG и CSAT берутся из месячного KPI-схемы Saby (пять групп
-                    1л ЭДО) по всем сотрудникам выбранной группы с заполненной оценкой — без
-                    пересчёта по активным в чатах отдельного дня. FG — с частичным зачётом: 90 и выше —
+                    по сотрудникам, обрабатывавшим чаты в этот день. FG и CSAT берутся из
+                    месячного KPI-схемы Saby (пять групп 1л ЭДО) только по сотрудникам, которые
+                    в этот день обрабатывали чаты и имеют заполненную оценку; сотрудники без
+                    чатов в этот день в расчёт МПСП не входят. FG — с частичным зачётом: 90 и выше —
                     100%, 80–90 — 50%, ниже 80 — 0%. CSAT — доля сотрудников с оценкой
                     клиента ≥ 4,5 (оценка клиента — средняя по оценкам клиентов, каждый
                     подтверждённый негатив снижает её на 1 балл из 5). Снимок закрытого дня не пересчитывается при
@@ -1536,18 +1535,16 @@ export default function OverviewPage({ dataset, onNavigate }) {
                     ) : null}
                     {mpspDetailRows.length > 0 ? (
                       <div className="mpsp-detail-note">
-                        {mpspDetailChatRowsCount > 0
-                          ? `Чатовые показатели есть у ${mpspDetailChatRowsCount} из ${mpspDetailRows.length} сотрудников за период; у остальных отображается «—».`
-                          : 'Чатовых данных за период нет ни у одного сотрудника — показатели чатов отображаются как «—».'}
+                        Показаны только сотрудники, обрабатывавшие чаты в выбранный период ({mpspDetailRows.length}); сотрудники без чатов в расчёт МПСП не входят.
                       </div>
                     ) : null}
                   </div>
 
                   {!mpspDetailRows.length ? (
                     <div className="mpsp-detail-empty">
-                      {mpspKpiMeta?.employees?.length === 0
-                        ? `В KPI-схеме ${mpspKpiMeta?.schemeId || 4893} нет сотрудников с данными KPI по группе «${mpspScopeLabel}» — детализация недоступна.`
-                        : 'Нет данных KPI для детализации по сотрудникам.'}
+                      {mpspDayScopes.length > 0
+                        ? 'За выбранный период нет сотрудников, обрабатывавших чаты, — в расчёт МПСП они не входят.'
+                        : 'Нет данных для детализации по сотрудникам.'}
                     </div>
                   ) : mpspDetailVisible.length === 0 ? (
                     <div className="mpsp-detail-empty">
