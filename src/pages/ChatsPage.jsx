@@ -885,6 +885,28 @@ function calcTimeMetric(list, key, target = null) {
   return { count: values.length, avg, median, max: sorted[sorted.length - 1], met, pct };
 }
 
+/**
+ * Среднее время ответа клиента в чате (сек): от сообщения оператора до
+ * ответа клиента. Если есть сумма и число замеров — точное среднее, иначе
+ * округлённое значение из тайминга.
+ */
+function timingClientResponseSec(t) {
+  const cnt = Number(t?.clientResponseCount) || 0;
+  const total = Number(t?.clientResponseTotalSec);
+  if (cnt > 0 && Number.isFinite(total) && total >= 0) return total / cnt;
+  if (t?.clientResponseSec != null && Number.isFinite(Number(t.clientResponseSec))) {
+    return Number(t.clientResponseSec);
+  }
+  return null;
+}
+
+function timingClientResponseTitle(t) {
+  const sec = timingClientResponseSec(t);
+  if (sec == null) return 'Нет данных об ответах клиента в этом чате';
+  const cnt = Number(t?.clientResponseCount) || 0;
+  return `Среднее время ответа клиента после сообщения оператора: ${fmtDuration(sec)}${cnt > 0 ? ` (замеров: ${fmtNum(cnt)})` : ''}`;
+}
+
 const TIME_METRIC_KEYS = ['reaction', 'iteration', 'iterationCount', 'solution'];
 
 /** Полный набор метрик для карточек времени по выборке таймингов. */
@@ -4234,6 +4256,19 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
           <>
             <div className="table-wrap table-scroll">
               <table className="data-table closed-table time-detail-table">
+                <colgroup>
+                  <col className="tdc-date" />
+                  <col className="tdc-time" />
+                  <col className="tdc-chat" />
+                  <col className="tdc-client" />
+                  <col className="tdc-operator" />
+                  <col className="tdc-status" />
+                  <col className="tdc-client-resp" />
+                  <col className="tdc-reaction" />
+                  <col className="tdc-iteration" />
+                  <col className="tdc-solution" />
+                  <col className="tdc-spacer" />
+                </colgroup>
                 <thead>
                   <tr>
                     <th>Дата</th>
@@ -4242,9 +4277,11 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                     <th>Клиент</th>
                     <th>Оператор</th>
                     <th>Статус</th>
+                    <th className="num" title="Среднее время ответа клиента в чате после сообщения оператора">Ответ клиента</th>
                     <th className="num">Реакция</th>
                     <th className="num">Ср. итерация</th>
                     <th className="num">Решение</th>
+                    <th className="time-detail-spacer" aria-hidden="true" />
                   </tr>
                 </thead>
                 <tbody>
@@ -4281,7 +4318,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                             <span className="chat-id-chip" title={`Чат #${t.id}`}>#{t.id}</span>
                           )}
                         </td>
-                        <td>
+                        <td className="time-detail-client" title={[t.client, t.counterparty && t.counterparty !== t.client ? t.counterparty : ''].filter(Boolean).join(' · ') || undefined}>
                           <div className="registry-client-cell">
                             <span>{t.client || '—'}</span>
                             {t.counterparty && t.counterparty !== t.client ? (
@@ -4328,11 +4365,15 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                             </div>
                           ) : null}
                         </td>
+                        <td className="num nowrap" title={timingClientResponseTitle(t)}>
+                          {fmtDuration(timingClientResponseSec(t))}
+                        </td>
                         <td className="num nowrap">{fmtDuration(t.reactionSec)}</td>
                         <td className="num nowrap">{fmtIteration(t)}</td>
                         <td className="num nowrap" title={timingSolutionTitle(t)}>
                           <SolutionDisplay timing={t} />
                         </td>
+                        <td className="time-detail-spacer" aria-hidden="true" />
                       </tr>
                     );
                   })}

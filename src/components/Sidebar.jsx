@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ScrollText,
   ShieldAlert,
+  Shuffle,
   Users,
 } from 'lucide-react';
 import { fmtDateTime, fmtDayLabel } from '../lib/format';
@@ -29,7 +30,14 @@ const NAV = [
     ],
   },
   { id: 'employees', label: 'Сотрудники', icon: Users },
-  { id: 'planning', label: 'Планирование', icon: CalendarClock },
+  {
+    id: 'planning',
+    label: 'Планирование',
+    icon: CalendarClock,
+    children: [
+      { id: 'planning-distribution', label: 'Распределение', icon: Shuffle },
+    ],
+  },
   { id: 'chats', label: 'Чаты', icon: MessagesSquare },
   { id: 'telephony', label: 'Телефония', icon: Phone },
   {

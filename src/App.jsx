@@ -7,6 +7,7 @@ import ScheduleViolationsPage from './pages/ScheduleViolationsPage';
 import ChatsPage from './pages/ChatsPage';
 import EmployeesPage from './pages/EmployeesPage';
 import PlanningPage from './pages/PlanningPage';
+import PlanningDistributionPage from './pages/PlanningDistributionPage';
 import TelephonyPage from './pages/TelephonyPage';
 import TasksPage from './pages/TasksPage';
 import WorksPage from './pages/WorksPage';
@@ -14,7 +15,7 @@ import LogsPage from './pages/LogsPage';
 
 const DATASET_URL = '/data/dataset.json';
 const PAGES = [
-  'overview', 'violations', 'schedule-violations', 'employees', 'planning', 'chats', 'telephony', 'negatives', 'works', 'logs',
+  'overview', 'violations', 'schedule-violations', 'employees', 'planning', 'planning-distribution', 'chats', 'telephony', 'negatives', 'works', 'logs',
 ];
 
 function readHash() {
@@ -431,6 +432,7 @@ export default function App() {
           <ScheduleViolationsPage dataset={dataset} onSync={handleSync} syncing={syncing} />
         ) : null}
         {page === 'planning' ? <PlanningPage dataset={dataset} /> : null}
+        {page === 'planning-distribution' ? <PlanningDistributionPage dataset={dataset} /> : null}
         {page === 'chats' ? (
           <ChatsPage
             dataset={dataset}
