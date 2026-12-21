@@ -1190,6 +1190,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
   // вклад/недобор FG и CSAT; дни без данных в среднем не участвуют.
   const mpspDetail = buildMpspDetailRows(mpspDayScopes);
   const mpspDetailRows = mpspDetail.rows;
+  const mpspDetailChatRowsCount = mpspDetailRows.filter((row) => row.hasChatData).length;
   const mpspDetailFilterDefs = mpspDetail.indicatorDefs.map((def) => ({
     ...def,
     title: displayMpspIndicatorTitle(def.key, def.title),
@@ -1532,6 +1533,13 @@ export default function OverviewPage({ dataset, onNavigate }) {
                       >
                         Сбросить фильтр: {displayMpspIndicatorTitle(mpspDetailFilterDef.key, mpspDetailFilterDef.title)}
                       </button>
+                    ) : null}
+                    {mpspDetailRows.length > 0 ? (
+                      <div className="mpsp-detail-note">
+                        {mpspDetailChatRowsCount > 0
+                          ? `Чатовые показатели есть у ${mpspDetailChatRowsCount} из ${mpspDetailRows.length} сотрудников за период; у остальных отображается «—».`
+                          : 'Чатовых данных за период нет ни у одного сотрудника — показатели чатов отображаются как «—».'}
+                      </div>
                     ) : null}
                   </div>
 

@@ -458,14 +458,21 @@ export function buildMpspDetailRows(dayScopes = []) {
         earned,
         problemCount,
         hasScores: entry.fgValues.length > 0 || entry.csatValues.length > 0,
+        hasChatData: indicators.some((ind) => (
+          ind.key !== 'fg' && ind.key !== 'csat' && ind.tone !== 'empty'
+        )),
         daysWithScores: entry.daysWithScores,
         indicators,
         problemChats: entry.problemChats,
       };
     })
-    // Сначала сотрудники, у которых есть снижение итога (по величине снижения),
-    // затем остальные — по числу проблемных показателей и вкладу.
+    // Сначала сотрудники с чатовыми показателями за период (чтобы данные по
+    // таймингам были видны сразу), затем — по снижению итога и числу проблемных
+    // показателей. Сотрудники только с FG/CSAT остаются ниже с «—» по чатам.
     .sort((a, b) => {
+      const aHasChat = a.hasChatData ? 1 : 0;
+      const bHasChat = b.hasChatData ? 1 : 0;
+      if (aHasChat !== bHasChat) return bHasChat - aHasChat;
       const aFailed = a.loss > 0.0005 ? 1 : 0;
       const bFailed = b.loss > 0.0005 ? 1 : 0;
       return (
