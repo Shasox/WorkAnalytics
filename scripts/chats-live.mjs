@@ -6,9 +6,10 @@
  * нормализует снимки выбранной линии и считает её тайминги/передачи для этого дня.
  * Исторические (уже зафиксированные) дни остаются в dataset.json без изменений.
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import {
-  ROOT, loadChatHistoryForDays, readJsonFile,
+  CHATS_HISTORY_DIR, ROOT, loadChatHistoryForDays, readJsonFile,
 } from './history.mjs';
 import { normalizeLiveChatSnapshot } from './sync-data.mjs';
 import { buildChatTimings } from './chat-timings.mjs';
@@ -29,6 +30,30 @@ function mskDayNow() {
 function normalizeDay(day) {
   const value = String(day || '').slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : mskDayNow();
+}
+
+// Кэш последнего результата по линии/дню: пока файл дня не изменился (size+mtimeMs),
+// повторные запросы /api/chats/live (StrictMode, несколько вкладок, интервал) не
+// перечитывают сотни МБ JSONL и не пересчитывают тайминги заново.
+const LIVE_CACHE_MAX = 3;
+const liveCache = new Map();
+
+function dayFileStamp(day) {
+  try {
+    const stat = fs.statSync(path.join(CHATS_HISTORY_DIR, `${day}.jsonl`));
+    return `${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    return 'missing';
+  }
+}
+
+function cacheLiveResult(key, stamp, result) {
+  if (liveCache.has(key)) liveCache.delete(key);
+  liveCache.set(key, { stamp, result });
+  while (liveCache.size > LIVE_CACHE_MAX) {
+    const oldest = liveCache.keys().next().value;
+    liveCache.delete(oldest);
+  }
 }
 
 function collectOperators(snapshots) {
@@ -64,6 +89,14 @@ export async function loadChatLiveSlice({ lineKey, day } = {}) {
   const chatLine = CHAT_LINES.find((line) => line.key === rawKey || line.folder === rawKey) || getChatLine(rawKey);
   const isPrimary = chatLine.key === CHAT_LINE.key;
   const fetchedAt = new Date().toISOString();
+  const cacheKey = `${chatLine.key}|${dayStr}`;
+  // stamp снимаем до чтения: если файл допишется во время чтения, следующий
+  // запрос увидит новый stamp и пересчитает срез, а не закэширует неполный.
+  const stamp = dayFileStamp(dayStr);
+  const cached = liveCache.get(cacheKey);
+  if (cached && cached.stamp === stamp) {
+    return { ...cached.result, fetchedAt };
+  }
 
   let rawDay = [];
   try {
@@ -77,7 +110,9 @@ export async function loadChatLiveSlice({ lineKey, day } = {}) {
       && lineKeyOfSnapshot(snap) === chatLine.key)
     .sort((a, b) => String(a.ts || '').localeCompare(String(b.ts || '')));
   if (!lineRaw.length) {
-    return { ok: true, lineKey: chatLine.folder, day: dayStr, fetchedAt, lineData: null };
+    const empty = { ok: true, lineKey: chatLine.folder, day: dayStr, fetchedAt, lineData: null };
+    cacheLiveResult(cacheKey, stamp, empty);
+    return empty;
   }
 
   const directory = loadOperatorDirectory();
@@ -120,7 +155,7 @@ export async function loadChatLiveSlice({ lineKey, day } = {}) {
     };
   });
 
-  return {
+  const result = {
     ok: true,
     lineKey: chatLine.folder,
     day: dayStr,
@@ -141,4 +176,6 @@ export async function loadChatLiveSlice({ lineKey, day } = {}) {
       liveSnapshots: snapsForCalc.length,
     },
   };
+  cacheLiveResult(cacheKey, stamp, result);
+  return result;
 }

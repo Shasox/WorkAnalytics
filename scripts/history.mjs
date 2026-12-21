@@ -220,6 +220,67 @@ export function appendChatSnapshot(snapshot) {
   return { file: path.basename(file), added: true };
 }
 
+const JSONL_READ_CHUNK_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Построчно читает JSONL-файл кусками (без readFileSync целиком): дневные файлы
+ * чатов могут превышать лимит длины строки V8 (~512 МБ), из-за чего
+ * readFileSync(..., 'utf8') падал с ERR_STRING_TOO_LONG и файл молча
+ * пропускался. Буфер фиксированного размера позволяет читать файлы любого
+ * размера; строка (один снимок) остаётся заведомо меньше лимита.
+ */
+function forEachJsonlLine(file, onLine) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch {
+    return;
+  }
+  let chunk = null;
+  try {
+    chunk = Buffer.allocUnsafe(JSONL_READ_CHUNK_BYTES);
+    let rest = null;
+    for (;;) {
+      const bytes = fs.readSync(fd, chunk, 0, chunk.length, null);
+      if (bytes <= 0) break;
+      const part = chunk.subarray(0, bytes);
+      const data = rest && rest.length ? Buffer.concat([rest, part]) : part;
+      let start = 0;
+      for (;;) {
+        const nl = data.indexOf(0x0a, start);
+        if (nl < 0) break;
+        let end = nl;
+        if (end > start && data[end - 1] === 0x0d) end -= 1;
+        if (end > start) onLine(data.toString('utf8', start, end));
+        start = nl + 1;
+      }
+      rest = start < data.length ? Buffer.from(data.subarray(start)) : null;
+    }
+    if (rest && rest.length) {
+      let end = rest.length;
+      if (rest[end - 1] === 0x0d) end -= 1;
+      if (end > 0) onLine(rest.toString('utf8', 0, end));
+    }
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } catch { /* ignore */ }
+  }
+}
+
+function readChatSnapshotsFromFile(file, onSnapshot) {
+  forEachJsonlLine(file, (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    try {
+      const data = JSON.parse(trimmed);
+      if (data && data.day && Array.isArray(data.operators)) onSnapshot(data);
+    } catch {
+      // повреждённая строка — пропускаем, остальные снимки остаются доступны
+    }
+  });
+}
+
 /**
  * Читает все снимки чатов из истории (старые сначала).
  * @returns {Array<object>}
@@ -231,22 +292,7 @@ export function loadChatHistory() {
     .filter((name) => name.endsWith('.jsonl'))
     .sort();
   for (const name of files) {
-    let text = '';
-    try {
-      text = fs.readFileSync(path.join(CHATS_HISTORY_DIR, name), 'utf8');
-    } catch {
-      continue;
-    }
-    for (const line of text.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const data = JSON.parse(trimmed);
-        if (data && data.day && Array.isArray(data.operators)) snapshots.push(data);
-      } catch {
-        // повреждённая строка — пропускаем, остальные снимки остаются доступны
-      }
-    }
+    readChatSnapshotsFromFile(path.join(CHATS_HISTORY_DIR, name), (data) => snapshots.push(data));
   }
   snapshots.sort((a, b) => String(a.iso || a.ts || '').localeCompare(String(b.iso || b.ts || '')));
   return snapshots;
@@ -271,22 +317,7 @@ export function loadChatHistoryForDays(days = []) {
     .filter((name) => !wanted.size || wanted.has(name.replace(/\.jsonl$/i, '')))
     .sort();
   for (const name of files) {
-    let text = '';
-    try {
-      text = fs.readFileSync(path.join(CHATS_HISTORY_DIR, name), 'utf8');
-    } catch {
-      continue;
-    }
-    for (const line of text.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const data = JSON.parse(trimmed);
-        if (data && data.day && Array.isArray(data.operators)) snapshots.push(data);
-      } catch {
-        // повреждённая строка — пропускаем, остальные снимки остаются доступны
-      }
-    }
+    readChatSnapshotsFromFile(path.join(CHATS_HISTORY_DIR, name), (data) => snapshots.push(data));
   }
   snapshots.sort((a, b) => String(a.iso || a.ts || '').localeCompare(String(b.iso || b.ts || '')));
   return snapshots;

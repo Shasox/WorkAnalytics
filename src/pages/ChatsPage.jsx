@@ -1278,7 +1278,9 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   // Исторические дни уже зафиксированы в dataset.json и не перезагружаются.
   const rangeIncludesToday = Boolean(activeChatLineKey)
     && rangeStart <= todayDay && rangeEnd >= todayDay;
-  const liveSnapshotKey = chatsSync?.state?.snapshotTs || '';
+  // Опрос /api/chats/live идёт по интервалу 15 с (как и фоновые срезы); отдельный
+  // перезапуск эффекта на каждый новый snapshotTs давал лишние параллельные
+  // запросы и повторный тяжёлый пересчёт среза на сервере.
   useEffect(() => {
     if (!rangeIncludesToday || !activeChatLineKey) {
       setLiveSlice(null);
@@ -1312,7 +1314,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       controller.abort();
       clearInterval(timer);
     };
-  }, [activeChatLineKey, rangeIncludesToday, todayDay, liveSnapshotKey]);
+  }, [activeChatLineKey, rangeIncludesToday, todayDay]);
 
   const lineData = useMemo(() => {
     const base = baseLineData;
