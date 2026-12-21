@@ -6,8 +6,11 @@
  *   - поступление чатов в очередь — моменты поступления в линию из таймингов;
  *   - возврат клиента — повторная сессия чата (клиент написал снова после закрытия);
  *   - рабочий статус сотрудника — фактический график активности Saby
- *     (начало/конец смены, обед, паузы «Отключен → Подключен»); для сотрудников
- *     без сопоставленного графика — кластеры активности из срезов/таймингов «Чатов»;
+ *     (начало/конец смены и обед) + регламентные перерывы 10 минут в каждый полный
+ *     час смены, кроме первого и последнего часа смены и часа до/после обеда;
+ *     для сотрудников без графика и ночных смен — кластеры активности из
+ *     срезов/таймингов «Чатов» с теми же перерывами;
+ *   - сотрудники «Премиум поддержки» исключаются из пула распределения и подсчёта;
  *   - длительность обработки — из фактических таймингов чата: взятие → первый ответ,
  *     ответ → завершение. При переназначении чата другому сотруднику используется
  *     та же длительность (она относится к чату, а не к конкретному сотруднику).
@@ -21,8 +24,10 @@
  *      чат выдаётся ему; если ожидание больше 1 минуты — чат снимается с приоритета
  *      и выдаётся другому свободному сотруднику (или ждёт в общей очереди).
  *   4. «Свободен» = на смене (рабочий статус включён) и нет ни одного выданного,
- *      но ещё не отвеченного чата. Если свободных несколько, выбирается сотрудник
- *      с наименьшим числом чатов в работе; при равенстве — дольше всех не получавший чат.
+ *      но ещё не отвеченного чата. Если свободных несколько, приоритет у того, кто
+ *      обработал (ответил) меньше чатов; при равенстве — кто быстрее отвечает
+ *      (меньше среднее время первого ответа), затем меньше чатов в работе и дольше
+ *      без выдачи. Приоритет динамический: быстрее отвечающий чаще освобождается.
  */
 
 const MSK_OFFSET_MS = 3 * 60 * 60 * 1000;
@@ -31,6 +36,100 @@ export const DISTRIBUTION_PRIORITY_TIMEOUT_MS = 60 * 1000;
 const SHIFT_FALLBACK_GAP_MS = 30 * 60 * 1000;
 const BREAK_FALLBACK_MAX_MS = 2 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const REG_BREAK_MINUTES = 10;
+const REG_BREAK_OFFSETS_MIN = [20, 30, 40, 50];
+const PREMIUM_RE = /премиум\s*поддержк/i;
+
+function isPremiumText(...parts) {
+  return parts.some((part) => part && PREMIUM_RE.test(String(part)));
+}
+
+function hashString(value) {
+  const s = String(value || '');
+  let h = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    h = (h * 31 + s.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+/**
+ * Регламентные перерывы 10 минут: в каждый полный час смены, кроме первого и
+ * последнего часа смены и часа до/после обеда (как в модели планирования).
+ * Время перерыва внутри часа распределяется по сотрудникам детерминированно
+ * (20/30/40/50-я минута часа), чтобы перерывы не совпадали у всех сразу.
+ * startMin/endMin/lunchRangeMin — минуты от начала дня.
+ */
+function regulationBreaks({ startMin, endMin, lunchRangeMin = null, seed = 0 }) {
+  const firstSlot = Math.floor(startMin / 60) * 60;
+  const lastSlot = Math.ceil(endMin / 60) * 60;
+  const totalSlots = Math.max(1, Math.round((lastSlot - firstSlot) / 60));
+  const lunchHourFrom = lunchRangeMin ? Math.floor(lunchRangeMin[0] / 60) : null;
+  const lunchHourTo = lunchRangeMin ? Math.floor((lunchRangeMin[1] - 1) / 60) : null;
+  const breaks = [];
+  for (let i = 0; i < totalSlots; i += 1) {
+    const slotStart = firstSlot + i * 60;
+    const slotEnd = slotStart + 60;
+    const overlapStart = Math.max(slotStart, startMin);
+    const overlapEnd = Math.min(slotEnd, endMin);
+    const workMinutes = Math.max(0, overlapEnd - overlapStart);
+    if (workMinutes <= 0) continue;
+    const lunchMinutes = lunchRangeMin
+      ? Math.max(0, Math.min(overlapEnd, lunchRangeMin[1]) - Math.max(overlapStart, lunchRangeMin[0]))
+      : 0;
+    const slotHourAbs = Math.floor(slotStart / 60);
+    const isFirst = i === 0;
+    const isLast = i === totalSlots - 1;
+    const beforeLunch = lunchRangeMin && slotHourAbs === lunchHourFrom - 1;
+    const afterLunch = lunchRangeMin && slotHourAbs === lunchHourTo + 1;
+    const eligible = workMinutes >= 60
+      && !isFirst
+      && !isLast
+      && lunchMinutes <= 0
+      && !beforeLunch
+      && !afterLunch;
+    if (!eligible) continue;
+    const offset = REG_BREAK_OFFSETS_MIN[((seed % 4) + i) % 4];
+    breaks.push([slotStart + offset, slotStart + offset + REG_BREAK_MINUTES]);
+  }
+  return breaks;
+}
+
+/** Имена/UUID сотрудников «Премиум поддержки» — они исключаются из распределения. */
+function buildPremiumIndex(dataset, scheduleEmployees) {
+  const names = new Set();
+  const ids = new Set();
+  const add = (name, uuid, ...meta) => {
+    if (!isPremiumText(...meta)) return;
+    const n = normName(name);
+    if (n) names.add(n);
+    if (uuid) ids.add(String(uuid).toLowerCase());
+  };
+  for (const group of dataset?.employees?.groups || []) {
+    const groupPremium = isPremiumText(group?.name, group?.dept);
+    for (const emp of group?.employees || []) {
+      if (groupPremium) {
+        const n = normName(emp?.name);
+        if (n) names.add(n);
+      }
+      add(emp?.name, emp?.uuid || emp?.id, emp?.group, emp?.dept, emp?.position);
+    }
+  }
+  const operatorLists = [dataset?.chats?.operators];
+  for (const line of dataset?.chats?.lines || []) {
+    const ld = dataset?.chats?.byLine?.[line.folder || line.key];
+    if (ld?.operators) operatorLists.push(ld.operators);
+  }
+  for (const list of operatorLists) {
+    for (const op of list || []) {
+      add(op?.name || op?.op, op?.uuid || op?.id, op?.dept, op?.group, op?.position);
+    }
+  }
+  for (const emp of scheduleEmployees || []) {
+    add(emp?.name, emp?.uuid, emp?.group, emp?.dept, emp?.position);
+  }
+  return { names, ids };
+}
 
 export function parseDistMs(value) {
   if (value == null || value === '') return null;
@@ -147,8 +246,12 @@ function scheduleEmployeesForDay(dataset, day) {
   return Array.isArray(list) ? list : [];
 }
 
-/** Рабочие интервалы сотрудника из его фактического графика активности Saby. */
-function workingIntervalsFromSchedule(emp, dayStartMs, dayEndMs) {
+/**
+ * Рабочие интервалы сотрудника из его фактического графика активности Saby.
+ * Обед берётся из графика, перерывы — регламентные 10 минут в час по правилу
+ * планирования (вместо фактических пауз «Отключен → Подключен»).
+ */
+function workingIntervalsFromSchedule(emp, dayStartMs, dayEndMs, opId = '') {
   if (!emp || emp.workday === false) return null;
   const factStart = Number(emp.factStart);
   const factEnd = Number(emp.factEnd);
@@ -166,29 +269,27 @@ function workingIntervalsFromSchedule(emp, dayStartMs, dayEndMs) {
   const blocked = [];
   const lunch = emp.lunch;
   let lunchRange = null;
+  let lunchRangeMin = null;
   if (lunch?.start && lunch?.end) {
     const ls = parseHMToMinutes(lunch.start);
     const le = parseHMToMinutes(lunch.end);
     if (ls != null && le != null && le > ls) {
+      lunchRangeMin = [ls, le];
       lunchRange = [toMs(ls), toMs(le)];
       blocked.push(lunchRange);
     }
   }
-  const pauseRanges = [];
-  for (const p of emp.pauses || []) {
-    const ps = parseHMToMinutes(p?.start);
-    const pe = parseHMToMinutes(p?.end);
-    if (ps == null || pe == null) continue;
-    if (pe <= ps) continue;
-    const range = [toMs(ps), toMs(pe)];
-    if (range[1] <= range[0]) continue;
-    pauseRanges.push(range);
-    blocked.push(range);
-  }
+  const breakRangesMin = regulationBreaks({
+    startMin: factStart,
+    endMin: factEnd,
+    lunchRangeMin,
+    seed: hashString(opId),
+  });
+  for (const [bs, be] of breakRangesMin) blocked.push([toMs(bs), toMs(be)]);
   const parts = subtractIntervals([startMs, endMs], blocked);
   if (!parts.length) return null;
   const intervals = parts.map(([s, e]) => ({ startMs: s, endMs: e }));
-  // Классифицируем перерывы между рабочими интервалами: обед или пауза.
+  // Классифицируем перерывы между рабочими интервалами: обед или регламентный перерыв.
   for (let i = 0; i < intervals.length; i += 1) {
     const cur = intervals[i];
     const next = intervals[i + 1];
@@ -202,6 +303,7 @@ function workingIntervalsFromSchedule(emp, dayStartMs, dayEndMs) {
     const isLunch = lunchRange
       && gapStart < lunchRange[1] && gapEnd > lunchRange[0];
     cur.offReason = isLunch ? 'lunch' : 'break';
+    cur.isRegBreak = !isLunch;
     cur.offUntilMs = gapEnd;
     cur.offGapMs = gapEnd - gapStart;
   }
@@ -217,6 +319,7 @@ function buildAvailability({
   dataset, day, dayStartMs, dayEndMs, timings, snapshots,
 }) {
   const scheduleEmployees = scheduleEmployeesForDay(dataset, day);
+  const premiumIndex = buildPremiumIndex(dataset, scheduleEmployees);
   const byUuid = new Map();
   const byName = new Map();
   for (const emp of scheduleEmployees) {
@@ -254,6 +357,7 @@ function buildAvailability({
           priorityAssigned: 0,
           priorityLost: 0,
           maxInWork: 0,
+          answerDelaySumMs: 0,
           realTakenCount: 0,
           realMaxWork: 0,
           realActivePolls: 0,
@@ -317,7 +421,20 @@ function buildAvailability({
 
   for (const op of ops.values()) {
     const emp = byUuid.get(String(op.id).toLowerCase()) || byName.get(normName(op.name));
-    const fromSchedule = emp ? workingIntervalsFromSchedule(emp, dayStartMs, dayEndMs) : null;
+    if (emp) {
+      if (!op.dept) op.dept = emp.group || emp.dept || '';
+      op.group = emp.group || emp.dept || op.dept || '';
+      op.position = emp.position || '';
+    }
+    const premium = premiumIndex.names.has(normName(op.name))
+      || premiumIndex.ids.has(String(op.id).toLowerCase())
+      || isPremiumText(op.dept, op.group, op.position, emp?.group, emp?.dept, emp?.position);
+    if (premium) {
+      op.premium = true;
+      op.activity = [];
+      continue;
+    }
+    const fromSchedule = emp ? workingIntervalsFromSchedule(emp, dayStartMs, dayEndMs, op.id) : null;
     if (fromSchedule) {
       op.source = 'schedule';
       op.intervals = fromSchedule.intervals;
@@ -333,7 +450,31 @@ function buildAvailability({
           last.endMs = ms;
         }
       }
-      op.intervals = clusters.map((c) => ({ ...c }));
+      // В каждом кластере активности — регламентные перерывы 10 минут в полный час
+      // (кроме первого и последнего часа; обед для fallback-сотрудников неизвестен).
+      const working = [];
+      clusters.forEach((cluster, ci) => {
+        const startMs = cluster.startMs;
+        const endMs = Math.max(cluster.endMs, cluster.startMs + 60 * 1000);
+        const startMin = (startMs - dayStartMs) / 60000;
+        const endMin = (endMs - dayStartMs) / 60000;
+        const breaks = regulationBreaks({
+          startMin,
+          endMin,
+          lunchRangeMin: null,
+          seed: hashString(op.id) + ci * 17,
+        }).map(([a, b]) => [dayStartMs + a * 60000, dayStartMs + b * 60000]);
+        const parts = subtractIntervals([startMs, endMs], breaks);
+        if (!parts.length) working.push({ startMs, endMs, clusterIndex: ci });
+        else for (const [s, e] of parts) working.push({ startMs: s, endMs: e, clusterIndex: ci });
+      });
+      op.intervals = working
+        .map((iv) => ({
+          ...iv,
+          startMs: Math.max(dayStartMs, iv.startMs),
+          endMs: Math.min(dayEndMs, iv.endMs),
+        }))
+        .filter((iv) => iv.endMs > iv.startMs);
       for (let i = 0; i < op.intervals.length; i += 1) {
         const cur = op.intervals[i];
         const next = op.intervals[i + 1];
@@ -343,29 +484,37 @@ function buildAvailability({
           continue;
         }
         const gap = next.startMs - cur.endMs;
-        if (gap <= BREAK_FALLBACK_MAX_MS) {
+        if (next.clusterIndex === cur.clusterIndex) {
           cur.offReason = 'break';
+          cur.isRegBreak = true;
           cur.offUntilMs = next.startMs;
+          cur.offGapMs = gap;
+        } else if (gap <= BREAK_FALLBACK_MAX_MS) {
+          cur.offReason = 'break';
+          cur.isRegBreak = false;
+          cur.offUntilMs = next.startMs;
+          cur.offGapMs = gap;
         } else {
           cur.offReason = 'shift_end';
           cur.offUntilMs = null;
         }
       }
-      op.intervals[0].onReason = 'shift_start';
-      for (let i = 1; i < op.intervals.length; i += 1) {
-        const prev = op.intervals[i - 1];
-        if (prev.offReason === 'break' || prev.offReason === 'lunch') {
-          op.intervals[i].onReason = prev.offReason === 'lunch' ? 'lunch_end' : 'break_end';
-        } else {
-          op.intervals[i].onReason = 'shift_start';
+      if (op.intervals.length) {
+        op.intervals[0].onReason = 'shift_start';
+        for (let i = 1; i < op.intervals.length; i += 1) {
+          const prev = op.intervals[i - 1];
+          op.intervals[i].onReason = (prev.offReason === 'break' || prev.offReason === 'lunch')
+            ? (prev.offReason === 'lunch' ? 'lunch_end' : 'break_end')
+            : 'shift_start';
         }
       }
     }
     // «Смены» для показа в таблице: объединяем интервалы, разделённые обедом/перерывом.
     const shifts = [];
-    for (const iv of op.intervals) {
+    for (let i = 0; i < op.intervals.length; i += 1) {
+      const iv = op.intervals[i];
+      const prevIv = op.intervals[i - 1];
       const last = shifts[shifts.length - 1];
-      const prevIv = op.intervals[op.intervals.indexOf(iv) - 1];
       if (last && prevIv && (prevIv.offReason === 'break' || prevIv.offReason === 'lunch')) {
         last.endMs = iv.endMs;
       } else {
@@ -379,6 +528,7 @@ function buildAvailability({
 
   // Реальная загрузка по срезам (для сравнения «факт vs симуляция»).
   for (const op of ops.values()) {
+    if (op.premium) continue;
     const intervals = op.intervals;
     let maxW = 0;
     let activePolls = 0;
@@ -398,16 +548,15 @@ function buildAvailability({
     delete op.realSamples;
   }
 
-  // Дополняем справочник сотрудников данными графика (группа, должность).
-  for (const op of ops.values()) {
-    const emp = byUuid.get(String(op.id).toLowerCase()) || byName.get(normName(op.name));
-    if (emp) {
-      if (!op.dept) op.dept = emp.group || emp.dept || '';
-      op.group = emp.group || emp.dept || op.dept || '';
-      op.position = emp.position || '';
+  // Исключаем «Премиум поддержку» из пула распределения и подсчёта.
+  let excludedCount = 0;
+  for (const [id, op] of [...ops.entries()]) {
+    if (op.premium) {
+      excludedCount += 1;
+      ops.delete(id);
     }
   }
-  return ops;
+  return { ops, excludedCount };
 }
 
 class EventHeap {
@@ -527,6 +676,7 @@ function buildSessions(timings, day, dayStartMs, dayEndMs) {
     sessions.push({
       sid,
       chatId,
+      uuid: String(first.uuid || ''),
       session: sessionNo,
       resumed: Boolean(first.resumed) || sessionNo > 1,
       arrivalMs,
@@ -576,10 +726,20 @@ const STATUS_ON_TITLES = {
   break_end: 'Вернулся после перерыва',
   lunch_end: 'Вернулся с обеда',
 };
+const STATUS_ON_SHORT = {
+  shift_start: 'Начало смены',
+  break_end: 'Конец перерыва',
+  lunch_end: 'Конец обеда',
+};
 const STATUS_OFF_TITLES = {
   shift_end: 'Завершил смену',
   break: 'Ушёл на перерыв',
   lunch: 'Ушёл на обед',
+};
+const STATUS_OFF_SHORT = {
+  shift_end: 'Конец смены',
+  break: 'Перерыв',
+  lunch: 'Обед',
 };
 
 /**
@@ -600,7 +760,7 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
   const timings = (ld.chatTimings || []).filter((t) => t.day === day);
   const snapshots = (ld.snapshots || []).filter((s) => s.day === day && s.source === 'live');
 
-  const ops = buildAvailability({
+  const { ops, excludedCount } = buildAvailability({
     dataset, day, dayStartMs, dayEndMs, timings, snapshots,
   });
   const hasRealtime = (ld.snapshots || []).some((s) => s.day === day && s.source === 'live')
@@ -634,8 +794,10 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
       id: `j${++jobSeq}`,
       sid: s.sid,
       chatId: s.chatId,
+      uuid: s.uuid,
       session: s.session,
       resumed: s.resumed,
+      kind: (s.resumed || s.session > 1) ? 'return' : 'new',
       arrivalMs: s.arrivalMs,
       arrivedAt: s.arrivalMs,
       returnArrivedAt: null,
@@ -698,7 +860,8 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
   let logSeq = 0;
   const addLog = (atMs, type, data) => {
     logSeq += 1;
-    logs.push({ seq: logSeq, atMs, time: fmtClockSeconds(atMs), type, ...data });
+    const counts = queueCounts();
+    logs.push({ seq: logSeq, atMs, time: fmtClockSeconds(atMs), type, ...counts, ...data });
   };
 
   const heap = new EventHeap((x, y) => (
@@ -726,6 +889,7 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
         offReason: iv.offReason || 'shift_end',
         offUntilMs: iv.offUntilMs ?? null,
         offGapMs: iv.offGapMs ?? null,
+        regBreak: Boolean(iv.isRegBreak),
       });
     }
   }
@@ -741,6 +905,17 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
   let maxQueueLen = 0;
   let maxQueueAtMs = null;
   const queueLenNow = () => genQueue.length + priorityQueue.length;
+  // «Чаты к обработке»: новые, ещё не взятые в работу, и возвраты клиентов,
+  // ожидающие выдачи (приоритетно у своего сотрудника или в общей очереди).
+  const queueCounts = () => {
+    let queueNew = 0;
+    let queueReturned = priorityQueue.length;
+    for (const job of genQueue) {
+      if (job.kind === 'return') queueReturned += 1;
+      else queueNew += 1;
+    }
+    return { queueNew, queueReturned };
+  };
   const noteQueue = (atMs) => {
     const len = queueLenNow();
     if (len > maxQueueLen) {
@@ -755,7 +930,9 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
     assignWithPending: 0,
     fifo: 0,
     priorityOverTimeout: 0,
+    balance: 0,
   };
+  let balanceAcrossOpsCount = 0;
   const priorityStats = {
     total: 0,
     toOwner: 0,
@@ -776,13 +953,24 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
 
   const isFree = (op) => Boolean(op && op.onShift && op.pending === 0);
   const isOnShiftAt = (op, ms) => op.intervals.some((iv) => ms >= iv.startMs && ms < iv.endMs);
-  const pickBestFree = (list) => list
-    .slice()
-    .sort((a, b) => (
-      a.inWork - b.inWork
-      || (a.lastAssignedAt ?? 0) - (b.lastAssignedAt ?? 0)
-      || String(a.name).localeCompare(String(b.name), 'ru')
-    ))[0];
+  const avgAnswerMs = (op) => (
+    op.stats.answered > 0 ? op.stats.answerDelaySumMs / op.stats.answered : Infinity
+  );
+  // Балансировка выдачи: приоритет у того, кто обработал (ответил) меньше чатов;
+  // при равенстве — кто быстрее отвечает (меньше среднее время первого ответа),
+  // затем меньше чатов в работе и дольше без выдачи.
+  const compareFreeOps = (a, b) => {
+    if (a.stats.answered !== b.stats.answered) return a.stats.answered - b.stats.answered;
+    const speedA = avgAnswerMs(a);
+    const speedB = avgAnswerMs(b);
+    if (speedA !== speedB) return speedA - speedB;
+    if (a.inWork !== b.inWork) return a.inWork - b.inWork;
+    const lastA = a.lastAssignedAt ?? 0;
+    const lastB = b.lastAssignedAt ?? 0;
+    if (lastA !== lastB) return lastA - lastB;
+    return String(a.name).localeCompare(String(b.name), 'ru');
+  };
+  const pickBestFree = (list) => list.slice().sort(compareFreeOps)[0];
 
   const touchInWork = (op, atMs) => {
     if (op.inWorkSince != null) {
@@ -800,7 +988,9 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
 
   const assignJob = (job, op, ev, reason, extra = {}) => {
     const prevChatId = job.prevAnswerChatId || extra.prevChatId || null;
+    const processedBefore = op.stats.answered;
     job.state = 'assigned';
+    job.everAssigned = true;
     job.opId = op.id;
     job.assignedAt = ev.atMs;
     job.assignReason = reason;
@@ -840,20 +1030,26 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
     } else {
       detail = waitMs > 1000 ? `из очереди · ожидал ${fmtDistWait(waitMs)}` : 'сразу при поступлении';
     }
+    let short = 'Выдан новый';
+    if (reason === 'priority') short = 'Выдан после клиента';
+    else if (reason === 'after_timeout' || job.kind === 'return') short = 'Назначен от другого';
     addLog(ev.atMs, 'assign', {
       category: 'assign',
       tone: reason === 'priority' ? 'priority' : reason === 'after_timeout' ? 'timeout' : 'assign',
+      short,
       opId: op.id,
       opName: op.name,
       inWork: op.inWork,
       chatId: job.chatId,
+      chatUuid: job.uuid || null,
       jobId: job.id,
       session: job.session,
       reason,
       waitMs,
+      answeredBefore: processedBefore,
       queueLen: queueLenNow(),
       title: `Выдать из очереди чат #${job.chatId}`,
-      detail,
+      detail: `${detail} · обработано ${processedBefore}`,
     });
     const answerAt = ev.atMs + job.answerDelayMs;
     const closeAt = answerAt + job.workAfterAnswerMs;
@@ -900,6 +1096,11 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
       const job = genQueue.shift();
       if (job.arrivedAt > minArrived) violations.fifo += 1;
       const op = pickBestFree(freeOps);
+      const minAnswered = Math.min(...freeOps.map((o) => o.stats.answered));
+      if (op.stats.answered > minAnswered) violations.balance += 1;
+      if (freeOps.some((o) => o.id !== op.id && o.stats.answered > op.stats.answered)) {
+        balanceAcrossOpsCount += 1;
+      }
       const pendingBefore = op.pending;
       let reason;
       if (job.priorityTimedOut) {
@@ -937,10 +1138,12 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
       addLog(ev.atMs, 'priority_release', {
         category: 'timeout',
         tone: 'timeout',
+        short: 'Приоритет снят',
         opId: op.id,
         opName: op.name,
         inWork: op.inWork,
         chatId: job.chatId,
+        chatUuid: job.uuid || null,
         jobId: job.id,
         title: `Приоритет снят: чат #${job.chatId}`,
         detail: `${op.name}: ${reasonKey === 'lunch' ? 'ушёл на обед' : reasonKey === 'break' ? 'перерыв' : 'смена завершена'} — чат возвращён в общую очередь (ждал ${fmtDistWait(ev.atMs - p.returnArrivedAt)})`,
@@ -970,15 +1173,17 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
       addLog(ev.atMs, 'return', {
         category: 'return',
         tone: 'return',
+        short: 'Клиент ответил',
         opId: owner.id,
         opName: owner.name,
         inWork: owner.inWork,
         chatId: job.chatId,
+        chatUuid: job.uuid || null,
         jobId: job.id,
         session: job.session,
         deadlineMs: deadline,
         title: `Клиент вернулся: чат #${job.chatId}`,
-        detail: `приоритет для ${owner.name} · ожидание до ${fmtClockSeconds(deadline)}${job.session > 1 ? ` · сессия ${job.session}` : ''}`,
+        detail: `клиент вернулся — приоритет для ${owner.name} · ожидание до ${fmtClockSeconds(deadline)}${job.session > 1 ? ` · сессия ${job.session}` : ''}`,
       });
       noteQueue(ev.atMs);
       pushEvent(deadline, 'timeout', { jobId: job.id, ownerId: owner.id });
@@ -989,10 +1194,12 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
       addLog(ev.atMs, 'return', {
         category: 'return',
         tone: 'return',
+        short: 'Клиент ответил',
         opId: owner?.id || null,
         opName: owner?.name || job.realPrevOpName || null,
         inWork: owner ? owner.inWork : null,
         chatId: job.chatId,
+        chatUuid: job.uuid || null,
         jobId: job.id,
         session: job.session,
         title: `Клиент вернулся: чат #${job.chatId}`,
@@ -1019,12 +1226,13 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
       addLog(ev.atMs, 'status_on', {
         category: 'status',
         tone: 'status',
+        short: STATUS_ON_SHORT[reason] || 'Статус включён',
         opId: op.id,
         opName: op.name,
         inWork: op.inWork,
         statusReason: reason,
         title: STATUS_ON_TITLES[reason] || 'Рабочий статус включён',
-        detail: `рабочий статус включён${op.pending ? ` · есть неотвеченный чат` : ''}`,
+        detail: `рабочий статус включён${op.pending ? ' · есть неотвеченный чат' : ''}`,
       });
       dispatch(ev, { type: 'status_on', opId: op.id, atMs: ev.atMs });
     } else if (ev.type === 'status_off') {
@@ -1032,17 +1240,26 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
       if (!op) continue;
       op.onShift = false;
       const reason = ev.offReason || 'shift_end';
+      let offDetail;
+      if (reason === 'lunch') {
+        offDetail = `обед${ev.offUntilMs ? ` до ${fmtDistClock(ev.offUntilMs)}` : ''} · рабочий статус выключен${op.pending ? ' · есть неотвеченный чат' : ''}`;
+      } else if (reason === 'break' && ev.regBreak) {
+        offDetail = `регламентный перерыв${ev.offGapMs ? ` ${fmtDistWait(ev.offGapMs)}` : ''}${ev.offUntilMs ? ` до ${fmtDistClock(ev.offUntilMs)}` : ''} · рабочий статус выключен${op.pending ? ' · есть неотвеченный чат' : ''}`;
+      } else if (reason === 'break') {
+        offDetail = `перерыв в активности${ev.offUntilMs ? ` до ${fmtDistClock(ev.offUntilMs)}` : ''} · рабочий статус выключен${op.pending ? ' · есть неотвеченный чат' : ''}`;
+      } else {
+        offDetail = `рабочий статус выключен${op.pending ? ' · есть неотвеченный чат' : ''}`;
+      }
       addLog(ev.atMs, 'status_off', {
         category: 'status',
         tone: 'status',
+        short: STATUS_OFF_SHORT[reason] || 'Статус выключен',
         opId: op.id,
         opName: op.name,
         inWork: op.inWork,
         statusReason: reason,
         title: STATUS_OFF_TITLES[reason] || 'Рабочий статус выключен',
-        detail: ev.offUntilMs
-          ? `рабочий статус выключен до ${fmtDistClock(ev.offUntilMs)}${op.pending ? ' · есть неотвеченный чат' : ''}`
-          : `рабочий статус выключен${op.pending ? ' · есть неотвеченный чат' : ''}`,
+        detail: offDetail,
       });
       releasePriorityForOp(op, ev, reason);
       dispatch(ev, { type: 'status_off', opId: op.id });
@@ -1058,10 +1275,12 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
         addLog(ev.atMs, 'queued', {
           category: 'queue',
           tone: 'queue',
+          short: 'В очереди',
           opId: null,
           opName: null,
           inWork: null,
           chatId: job.chatId,
+          chatUuid: job.uuid || null,
           jobId: job.id,
           queueLen: queueLenNow(),
           title: `Чат #${job.chatId} встал в очередь`,
@@ -1082,17 +1301,20 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
       op.pending = Math.max(0, op.pending - 1);
       if (op.pendingJobId === job.id) op.pendingJobId = null;
       op.stats.answered += 1;
+      if (job.assignedAt != null) op.stats.answerDelaySumMs += Math.max(0, ev.atMs - job.assignedAt);
       job.prevAnswerChatId = job.chatId;
       addLog(ev.atMs, 'answer', {
         category: 'answer',
         tone: 'answer',
+        short: 'Ответ клиенту',
         opId: op.id,
         opName: op.name,
         inWork: op.inWork,
         chatId: job.chatId,
+        chatUuid: job.uuid || null,
         jobId: job.id,
         title: `Ответил в чате #${job.chatId}`,
-        detail: `чат перешёл в «Отвеченные»${op.pending === 0 ? ' · можно выдавать следующий' : ''}`,
+        detail: `оператор ответил — чат перешёл в «Отвеченные»${op.pending === 0 ? ' · можно выдавать следующий' : ''}`,
       });
       dispatch(ev, { type: 'answer', opId: op.id, chatId: job.chatId, atMs: ev.atMs });
     } else if (ev.type === 'close') {
@@ -1107,10 +1329,12 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
       addLog(ev.atMs, 'close', {
         category: 'close',
         tone: 'close',
+        short: 'Чат закрыт',
         opId: op.id,
         opName: op.name,
         inWork: op.inWork,
         chatId: job.chatId,
+        chatUuid: job.uuid || null,
         jobId: job.id,
         title: `Чат #${job.chatId} завершён`,
         detail: job.nextJob ? 'закрыт · при возврате клиента чат получит приоритет у этого сотрудника' : 'закрыт',
@@ -1137,10 +1361,12 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
       addLog(ev.atMs, 'priority_timeout', {
         category: 'timeout',
         tone: 'timeout',
+        short: 'Таймаут приоритета',
         opId: owner?.id || null,
         opName: owner?.name || null,
         inWork: owner ? owner.inWork : null,
         chatId: job.chatId,
+        chatUuid: job.uuid || null,
         jobId: job.id,
         waitMs: waited,
         title: `Ожидание > 1 мин: чат #${job.chatId} снят с приоритета`,
@@ -1188,6 +1414,7 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
       atMs: job.returnArrivedAt,
       time: fmtClockSeconds(job.returnArrivedAt),
       chatId: job.chatId,
+      uuid: job.uuid || '',
       session: job.session,
       ownerId,
       ownerName: owner?.name || job.realPrevOpName || null,
@@ -1245,6 +1472,7 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
       assigned: op.stats.assigned,
       answered: op.stats.answered,
       closed: op.stats.closed,
+      avgAnswerMs: op.stats.answered > 0 ? op.stats.answerDelaySumMs / op.stats.answered : null,
       priorityAssigned: op.stats.priorityAssigned,
       priorityLost: op.stats.priorityLost,
       maxInWork: op.stats.maxInWork,
@@ -1288,6 +1516,8 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
     operatorsTotal: operators.length,
     operatorsSchedule: operators.filter((o) => o.source === 'schedule').length,
     operatorsFromChats: operators.filter((o) => o.source === 'chats').length,
+    operatorsExcluded: excludedCount,
+    balanceAcrossOpsCount,
     priority: { ...priorityStats },
     real: {
       sessions: jobs.length,
@@ -1330,6 +1560,13 @@ export function simulateChatDistribution(dataset, { lineKey, day, priorityWaitMs
       label: 'Приоритетные возвраты клиентов',
       value: `${priority.total} возвратов`,
       detail: `Своему сотруднику в пределах минуты: ${priority.toOwner} · снято по таймауту: ${priority.timedOut} (из них другому свободному: ${priority.timedOutReassigned}, позже самому сотруднику из общей очереди: ${priority.timedOutOwnerLater}, осталось в очереди на конец дня: ${priority.timedOutQueued}) · сотрудник не на смене: ${priority.ownerOffShift} · приоритет снят из-за перерыва/обеда: ${priority.releasedByStatus} · ещё ждут свою минуту на конец дня: ${priority.ownerWaitingAtEnd}.`,
+    },
+    {
+      id: 'balance',
+      ok: violations.balance === 0,
+      label: 'Баланс выдачи по обработанным чатам',
+      value: `${violations.balance} наруш.`,
+      detail: `Свободным сотрудникам чаты выдаются в первую очередь тем, кто обработал меньше чатов (ответил клиенту); при равенстве — кто быстрее отвечает, затем дольше без выдачи. Сотрудник, который быстрее отвечает, чаще освобождается и получает больше чатов. Случаев, когда при нескольких свободных выбор был сделан по балансу обработанных чатов: ${balanceAcrossOpsCount}.`,
     },
     {
       id: 'fifo',

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -47,7 +47,7 @@ const RETURN_OUTCOME_META = {
   'timed_out_waiting': { tone: 'amber', label: '> 1 мин → остался в общей очереди' },
   'released_assigned': { tone: 'blue', label: 'приоритет снят на перерыве/обеде → выдан' },
   'released_waiting': { tone: 'amber', label: 'приоритет снят на перерыве/обеде → остался в очереди' },
-  'owner_off_assigned': { tone: 'neutral', label: 'сотрудник не на смене → выдан свободному' },
+  'owner_off_assigned': { tone: 'neutral', label: 'сотрудник не на смене → выдан' },
   'owner_off_waiting': { tone: 'amber', label: 'сотрудник не на смене → остался в очереди' },
   'owner_unknown_assigned': { tone: 'neutral', label: 'изначальный сотрудник не определён → выдан' },
   'owner_unknown_waiting': { tone: 'amber', label: 'изначальный сотрудник не определён → в очереди' },
@@ -80,11 +80,40 @@ function buildLogCounts(logs) {
   return counts;
 }
 
+function chatLink(chatId, uuid) {
+  if (!chatId) return <span className="muted">—</span>;
+  if (uuid) {
+    return (
+      <a
+        className="chat-id-chip chat-id-link"
+        href={`https://online.saby.ru/consultations/${uuid}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={`Открыть чат #${chatId} в Saby`}
+      >
+        #{chatId}
+      </a>
+    );
+  }
+  return <span className="chat-id-chip" title={`Чат #${chatId}`}>#{chatId}</span>;
+}
+
+function chatColor(chatId) {
+  const s = String(chatId || '');
+  let h = 0;
+  for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) | 0;
+  h = Math.abs(h);
+  return {
+    stroke: `hsl(${h % 360} 68% 66%)`,
+    lane: 3 + (h % 4) * 2,
+  };
+}
+
 function LogEventCell({ log }) {
+  if (!log.detail) return null;
   return (
-    <div className="dist-log-event">
-      <div className="dist-log-title">{log.title}</div>
-      {log.detail ? <div className="dist-log-detail">{log.detail}</div> : null}
+    <div className="dist-log-event" title={`${log.title}${log.detail ? ` — ${log.detail}` : ''}`}>
+      <div className="dist-log-detail">{log.detail}</div>
     </div>
   );
 }
@@ -134,6 +163,70 @@ export default function PlanningDistributionPage({ dataset }) {
 
   const visibleLogs = filteredLogs.slice(0, logLimit);
   const visibleReturns = (sim?.ok ? sim.priorityReturns : []).slice().reverse();
+
+  // Линии связи событий одного чата в журнале: для каждой строки с чатом
+  // рисуем точку в левой колонке, а последовательные события одного чата
+  // соединяем тонкой линией (цвет и «дорожка» зависят от ID чата).
+  const logInnerRef = useRef(null);
+  const logTbodyRef = useRef(null);
+  const [linkOverlay, setLinkOverlay] = useState({ height: 0, paths: [], dots: [] });
+
+  useLayoutEffect(() => {
+    const inner = logInnerRef.current;
+    const tbody = logTbodyRef.current;
+    if (!inner || !tbody) {
+      setLinkOverlay((prev) => (
+        prev.height || prev.paths.length || prev.dots.length ? { height: 0, paths: [], dots: [] } : prev
+      ));
+      return undefined;
+    }
+    let raf = 0;
+    const measure = () => {
+      const innerRect = inner.getBoundingClientRect();
+      const rows = [...tbody.querySelectorAll('tr[data-chat]')];
+      const groups = new Map();
+      for (const tr of rows) {
+        const chat = tr.getAttribute('data-chat');
+        if (!chat) continue;
+        const rect = tr.getBoundingClientRect();
+        const y = Math.round((rect.top - innerRect.top + rect.height / 2) * 10) / 10;
+        if (!groups.has(chat)) groups.set(chat, { ys: [], color: chatColor(chat) });
+        groups.get(chat).ys.push(y);
+      }
+      const paths = [];
+      const dots = [];
+      groups.forEach((group, chat) => {
+        const multi = group.ys.length > 1;
+        for (const y of group.ys) {
+          dots.push({ y, color: group.color.stroke, multi, chat });
+        }
+        if (!multi) return;
+        const laneX = group.color.lane;
+        for (let i = 1; i < group.ys.length; i += 1) {
+          const y1 = group.ys[i - 1];
+          const y2 = group.ys[i];
+          const r = Math.min(3, Math.max(0.5, (y2 - y1) / 2));
+          const d = `M 13 ${y1} L ${laneX + r} ${y1} Q ${laneX} ${y1} ${laneX} ${y1 + r} L ${laneX} ${y2 - r} Q ${laneX} ${y2} ${laneX + r} ${y2} L 13 ${y2}`;
+          paths.push({ d, color: group.color.stroke });
+        }
+      });
+      setLinkOverlay({ height: inner.offsetHeight, paths, dots });
+    };
+    raf = requestAnimationFrame(measure);
+    const ro = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+        cancelAnimationFrame(raf);
+        raf = requestAnimationFrame(measure);
+      })
+      : null;
+    ro?.observe(tbody);
+    window.addEventListener('resize', measure);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [visibleLogs]);
 
   const controls = (
     <div className="planning-controls dist-controls">
@@ -239,8 +332,9 @@ export default function PlanningDistributionPage({ dataset }) {
         <Info size={14} />
         <span>
           День {dayLong(selectedDay)} · линия «{sim.lineName}» · чатов: {fmtNum(summary.totalJobs)} ·
-          сотрудников: {fmtNum(summary.operatorsTotal)} (рабочий статус по фактическому графику активности Saby:{' '}
-          {fmtNum(summary.operatorsSchedule)}, по активности в чатах: {fmtNum(summary.operatorsFromChats)}).
+          сотрудников в распределении: {fmtNum(summary.operatorsTotal)} (рабочий статус по фактическому графику
+          активности Saby: {fmtNum(summary.operatorsSchedule)}, по активности в чатах: {fmtNum(summary.operatorsFromChats)});
+          исключены сотрудники «Премиум поддержки»: {fmtNum(summary.operatorsExcluded)}.
           Симуляция показывает, как распределял бы чаты бот с описанной логикой, — это модель, а не воспроизведение Saby.
         </span>
       </div>
@@ -306,7 +400,8 @@ export default function PlanningDistributionPage({ dataset }) {
           <div>
             <h3 className="card-title">Логи автораспределения</h3>
             <p className="card-subtitle">
-              Формат: «сотрудник — время — чатов в работе — что делает бот». Нажмите на фильтр, чтобы оставить только нужные события.
+              Время, сотрудник, чатов в работе, чаты к обработке, чат, краткое событие и детали. Нажмите на фильтр,
+              чтобы оставить только нужные события.
             </p>
           </div>
           <div className="planning-legend">
@@ -354,33 +449,101 @@ export default function PlanningDistributionPage({ dataset }) {
           <EmptyState title="Нет событий по фильтру" text="Измените тип событий, сотрудника или поисковый запрос." />
         ) : (
           <>
+            <div className="dist-log-legend">
+              <span><b>Чаты к обработке:</b> «Новые» — ещё не взяты в работу и ждут свободного сотрудника; «Возвраты» — клиент вернулся в чат, но он не может быть назначен изначальному сотруднику (тот занят или не на смене).</span>
+              <span className="dist-log-legend-lines">Линии слева связывают события одного чата.</span>
+            </div>
             <div className="table-wrap planning-table-wrap dist-log-wrap">
-              <table className="data-table planning-table dist-log-table">
-                <thead>
-                  <tr>
-                    <th>Время</th>
-                    <th>Сотрудник</th>
-                    <th className="num">Чатов в работе</th>
-                    <th>Событие</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleLogs.map((log) => (
-                    <tr key={log.seq} className={`dist-log-row is-${log.tone || 'neutral'}`}>
-                      <td className="nowrap dist-log-time">{log.time}</td>
-                      <td className="dist-log-op">
-                        {log.opName || <span className="muted">—</span>}
-                      </td>
-                      <td className="num dist-log-inwork">
-                        {log.inWork == null ? <span className="muted">—</span> : <b>{log.inWork}</b>}
-                      </td>
-                      <td>
-                        <LogEventCell log={log} />
-                      </td>
-                    </tr>
+              <div className="dist-log-inner" ref={logInnerRef}>
+                <svg
+                  className="dist-log-links"
+                  width="26"
+                  height={linkOverlay.height || 0}
+                  aria-hidden="true"
+                >
+                  {linkOverlay.paths.map((p, i) => (
+                    <path
+                      key={`p${i}`}
+                      d={p.d}
+                      stroke={p.color}
+                      strokeOpacity="0.42"
+                      strokeWidth="1.2"
+                      fill="none"
+                    />
                   ))}
-                </tbody>
-              </table>
+                  {linkOverlay.dots.map((d, i) => (
+                    <circle
+                      key={`d${i}`}
+                      cx="13"
+                      cy={d.y}
+                      r={d.multi ? 2.4 : 1.9}
+                      fill={d.color}
+                      fillOpacity={d.multi ? 0.65 : 0.32}
+                    />
+                  ))}
+                </svg>
+                <table className="data-table planning-table dist-log-table">
+                  <colgroup>
+                    <col className="dlc-link" />
+                    <col className="dlc-time" />
+                    <col className="dlc-op" />
+                    <col className="dlc-work" />
+                    <col className="dlc-queue" />
+                    <col className="dlc-chat" />
+                    <col className="dlc-event" />
+                    <col className="dlc-detail" />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th className="dist-log-linkcol" aria-hidden="true" />
+                      <th>Время</th>
+                      <th>Сотрудник</th>
+                      <th className="num">Чатов в работе</th>
+                      <th className="num" title="Новые — ещё не взятые в работу и ждут свободного сотрудника; Возвраты — клиент вернулся в чат, но он не может быть назначен изначальному сотруднику">
+                        Чаты к обработке
+                      </th>
+                      <th>Чат</th>
+                      <th>Событие</th>
+                      <th>Детали</th>
+                    </tr>
+                  </thead>
+                  <tbody ref={logTbodyRef}>
+                    {visibleLogs.map((log) => (
+                      <tr
+                        key={log.seq}
+                        data-chat={log.chatId || ''}
+                        className={`dist-log-row is-${log.tone || 'neutral'}`}
+                      >
+                        <td className="dist-log-linkcol" aria-hidden="true" />
+                        <td className="nowrap dist-log-time">{log.time}</td>
+                        <td className="dist-log-op">
+                          {log.opName || <span className="muted">—</span>}
+                        </td>
+                        <td className="num dist-log-inwork">
+                          {log.inWork == null ? <span className="muted">—</span> : <b>{log.inWork}</b>}
+                        </td>
+                        <td className="dist-log-queue">
+                          <span className={log.queueNew > 0 ? 'is-hot' : ''} title="Новые чаты, ещё не взятые в работу">
+                            Новые: <b>{log.queueNew ?? 0}</b>
+                          </span>
+                          <span className={log.queueReturned > 0 ? 'is-hot' : ''} title="Возвраты клиентов, ожидающие выдачи">
+                            Возвраты: <b>{log.queueReturned ?? 0}</b>
+                          </span>
+                        </td>
+                        <td className="dist-log-chat">{chatLink(log.chatId, log.chatUuid)}</td>
+                        <td className="dist-log-event-col">
+                          <span className={`dist-evt is-${log.tone || 'neutral'}`}>
+                            {log.short || log.title}
+                          </span>
+                        </td>
+                        <td>
+                          <LogEventCell log={log} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
             {filteredLogs.length > visibleLogs.length ? (
               <div className="load-more-row">
@@ -433,13 +596,13 @@ export default function PlanningDistributionPage({ dataset }) {
                   const meta = RETURN_OUTCOME_META[r.outcome] || { tone: 'neutral', label: r.outcome };
                   const waitText = r.waitMs == null ? '—' : fmtDistWait(r.waitMs);
                   let outcomeText = meta.label;
-                  if (r.assignedOther && r.assignedOpName) outcomeText += ` · ${r.assignedOpName}`;
+                  if (r.assignedOther && r.assignedOpName) outcomeText += `: ${r.assignedOpName}`;
                   if (r.outcome === 'owner_waiting' && r.deadlineMs) outcomeText += ` · до ${fmtDistClock(r.deadlineMs)}`;
                   return (
                     <tr key={`${r.atMs}-${r.chatId}-${r.session}`}>
                       <td className="nowrap dist-log-time">{r.time}</td>
                       <td className="nowrap">
-                        <span className="chat-id-chip">#{r.chatId}</span>
+                        {chatLink(r.chatId, r.uuid)}
                         {r.session > 1 ? <span className="planning-cell-sub">сессия {r.session}</span> : null}
                       </td>
                       <td>{r.ownerName || <span className="muted">не определён</span>}</td>
@@ -483,7 +646,8 @@ export default function PlanningDistributionPage({ dataset }) {
               <tr>
                 <th>Сотрудник</th>
                 <th>Рабочий статус</th>
-                <th className="num">Выдано ботом</th>
+                <th className="num">Выдано / обработано</th>
+                <th className="num">Ср. ответ</th>
                 <th className="num">Макс. / ср. в работе</th>
                 <th className="num">Приоритетных / потеряно</th>
                 <th className="num">Факт: взято чатов</th>
@@ -507,7 +671,8 @@ export default function PlanningDistributionPage({ dataset }) {
                       <span className="dist-op-shifts">{fmtShifts(op)}</span>
                     </div>
                   </td>
-                  <td className="num"><b>{fmtNum(op.assigned)}</b></td>
+                  <td className="num nowrap"><b>{fmtNum(op.assigned)}</b> / {fmtNum(op.answered)}</td>
+                  <td className="num nowrap">{op.avgAnswerMs == null ? '—' : fmtMetric(op.avgAnswerMs)}</td>
                   <td className="num nowrap">{fmtNum(op.maxInWork)} / {fmtSignedPct(op.avgInWork)}</td>
                   <td className="num nowrap">
                     {fmtNum(op.priorityAssigned)}
@@ -552,9 +717,22 @@ export default function PlanningDistributionPage({ dataset }) {
               выдаётся другому свободному сотруднику; если свободных нет — ждёт в общей очереди.
             </li>
             <li>
+              <b>Баланс выдачи:</b> среди свободных сотрудников приоритет у того, кто обработал меньше чатов (ответил
+              клиенту) — например, при 5 обработанных против 10 следующий чат получит первый. При равенстве — кто быстрее
+              отвечает (меньше среднее время первого ответа), затем дольше без выдачи. Приоритет динамический: счётчики
+              растут, и сотрудник, который быстрее отвечает, чаще освобождается и получает больше чатов.
+            </li>
+            <li>
               <b>Очередь:</b> обычные чаты и снятые с приоритета чаты выдаются по FIFO (кто раньше поступил / вернулся).
-              Среди нескольких свободных выбирается сотрудник с наименьшим числом чатов в работе; при равенстве — дольше всех
-              не получавший чат.
+            </li>
+            <li>
+              <b>Перерывы и обед:</b> обед берётся из графика; в каждый полный час смены (кроме первого и последнего часа
+              смены и часа до/после обеда) закладывается регламентный перерыв 10 минут. Время перерыва внутри часа
+              распределяется по сотрудникам детерминированно (20/30/40/50-я минута), чтобы перерывы не совпадали у всех.
+            </li>
+            <li>
+              <b>Премиум поддержка:</b> сотрудники группы «Премиум поддержка ЭДО, ЭПД и EDI» исключены из распределения
+              и подсчёта — учитываются только сотрудники линии.
             </li>
             <li>
               <b>Ограничения модели:</b> не учитываются навыки, группы и каналы, ручные возвраты чатов в очередь и переводы
@@ -577,10 +755,14 @@ export default function PlanningDistributionPage({ dataset }) {
               (<code>lineArrivalAt</code> / старт сессии) и повторные сессии клиента после закрытия.
             </li>
             <li>
-              <b>Рабочий статус:</b> фактический график активности Saby (начало/конец смены, обед, паузы
-              «Отключен → Подключен»). Если сотрудник не сопоставлен с графиком или смена ночная через полночь —
-              статус восстанавливается по активности в чатах (живые срезы и тайминги; разрыв больше 30 минут — перерыв или
-              новая смена).
+              <b>Рабочий статус:</b> фактический график активности Saby — начало и конец смены и обед; перерывы —
+              регламентные 10 минут в час по правилу планирования (кроме первого/последнего часа смены и часа до/после
+              обеда). Если сотрудник не сопоставлен с графиком или смена ночная через полночь — статус восстанавливается
+              по активности в чатах (живые срезы и тайминги; разрыв больше 30 минут — перерыв или новая смена).
+            </li>
+            <li>
+              <b>Кто участвует:</b> сотрудники линии из срезов и таймингов «Чатов»; сотрудники «Премиум поддержки»
+              исключаются из пула распределения и списка подсчёта.
             </li>
             <li>
               <b>Загруженность:</b> счётчики «В работе» из живых срезов раздела «Чаты» используются для сравнения
@@ -592,8 +774,8 @@ export default function PlanningDistributionPage({ dataset }) {
             </li>
             <li>
               <b>Что смотреть:</b> фильтр «Возвраты клиентов» и «Таймауты» показывает работу приоритета; фильтр
-              «Выдачи» — кому и когда бот выдавал чаты; таблица «Загрузка сотрудников» помогает заметить перекосы
-              в распределении.
+              «Выдачи» — кому и когда бот выдавал чаты; столбец «Чаты к обработке» — сколько новых и вернувшихся чатов
+              ждут выдачи; линии слева связывают события одного чата; ссылки в столбце «Чат» открывают чат в Saby.
             </li>
           </ul>
           <div className="planning-note dist-method-note">
