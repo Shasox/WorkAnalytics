@@ -9,6 +9,7 @@ import react from '@vitejs/plugin-react';
 import { registerTasksApi } from './scripts/tasks-api.mjs';
 import { registerWorksApi } from './scripts/works-api.mjs';
 import { registerTelephonyApi } from './scripts/telephony-api.mjs';
+import { loadChatLiveSlice } from './scripts/chats-live.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const STATE_FILE = path.join(ROOT, 'data', 'saby-sync-state.json');
@@ -16,9 +17,9 @@ const CHATS_STATE_FILE = path.join(ROOT, 'data', 'chats-sync-state.json');
 const SESSION_FILE = path.join(ROOT, 'data', 'saby-session.json');
 const API_LOG_FILE = path.join(ROOT, 'data', 'api-logs.jsonl');
 const REPORTS_DIR = path.join(ROOT, 'data', 'reports');
-// Временно, по просьбе пользователя: опрос раз в 1 минуту (до отдельной команды).
-// Вернуть 5 минут: 5 * 60 * 1000.
-const CHATS_INTERVAL_MS = 60 * 1000;
+// Опрос чатов раз в 15 секунд, чтобы цифры в борде совпадали с Saby в моменте.
+// Полная пересборка датасета в фоне не выполняется — только дозапись среза в историю.
+const CHATS_INTERVAL_MS = 15 * 1000;
 const CHATS_INITIAL_DELAY_MS = 4000;
 // Фоновый сбор чатов включён: первый срез через 4 секунды после старта dev-сервера,
 // далее с интервалом CHATS_INTERVAL_MS. Чтобы остановить, поставить false и перезапустить dev-сервер.
@@ -823,6 +824,19 @@ function dataApiPlugin() {
       server.middlewares.use('/api/chats', (req, res) => {
         const url = new URL(req.url || '/', 'http://localhost');
         const action = url.pathname.replace(/^\/+/, '');
+
+        if (action === 'live' && req.method === 'GET') {
+          loadChatLiveSlice({
+            lineKey: url.searchParams.get('lineKey') || '',
+            day: url.searchParams.get('day') || '',
+          })
+            .then((result) => sendJson(res, 200, result))
+            .catch((err) => sendJson(res, 500, {
+              ok: false,
+              error: String(err?.message || err || 'Не удалось собрать срез чатов'),
+            }));
+          return;
+        }
 
         if (action === 'status' && req.method === 'GET') {
           sendJson(res, 200, { ok: true, ...buildChatsStatus() });

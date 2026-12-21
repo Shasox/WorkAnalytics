@@ -1040,13 +1040,66 @@ export default function OverviewPage({ dataset, onNavigate }) {
   const activeLineData = activeChatLineKey === defaultChatLineKey
     ? dataset.chats
     : (dataset.chats.byLine?.[activeChatLineKey] || { snapshots: [] });
+  // Виджет «Чаты» на «Сводке» тоже показывает актуальный срез текущего дня:
+  // запрашиваем лёгкий /api/chats/live только для выбранной линии, не перечитывая
+  // весь dataset.json.
+  const [liveChatSlice, setLiveChatSlice] = useState(null);
+  const liveChatDay = useMemo(
+    () => new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10),
+    [],
+  );
+  useEffect(() => {
+    if (!activeChatLineKey) {
+      setLiveChatSlice(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+    const fetchLive = async () => {
+      try {
+        const res = await fetch(
+          `/api/chats/live?lineKey=${encodeURIComponent(activeChatLineKey)}&day=${encodeURIComponent(liveChatDay)}`,
+          { cache: 'no-store', signal: controller.signal },
+        );
+        if (!res.ok) return;
+        const json = await res.json().catch(() => null);
+        if (cancelled || !json?.ok) return;
+        setLiveChatSlice({
+          lineKey: json.lineKey || activeChatLineKey,
+          day: json.day || liveChatDay,
+          lineData: json.lineData || null,
+        });
+      } catch {
+        // оставляем данные из датасета; следующий тик повторит запрос
+      }
+    };
+    fetchLive();
+    const timer = setInterval(fetchLive, 15000);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [activeChatLineKey, liveChatDay]);
+  const liveChatLineData = liveChatSlice
+    && liveChatSlice.lineKey === activeChatLineKey
+    && liveChatSlice.day === liveChatDay
+    && liveChatSlice.lineData
+    ? liveChatSlice.lineData
+    : null;
   const chatSnapshots = activeLineData.snapshots || [];
-  const latestSnap = activeChatLineKey ? (chatSnapshots.at(-1) || null) : null;
+  const liveLatestSnap = liveChatLineData?.snapshots?.length
+    ? liveChatLineData.snapshots[liveChatLineData.snapshots.length - 1]
+    : null;
+  const latestSnap = activeChatLineKey ? (liveLatestSnap || chatSnapshots.at(-1) || null) : null;
   const chatTotals = latestSnap?.totals || null;
   const chatResumedCount = useMemo(() => {
     if (!activeChatLineKey || !latestSnap?.day) return null;
     const ids = new Set();
-    for (const timing of activeLineData.chatTimings || []) {
+    const timings = liveChatLineData?.chatTimings?.length
+      ? liveChatLineData.chatTimings
+      : (activeLineData.chatTimings || []);
+    for (const timing of timings) {
       if (!timing?.resumed) continue;
       const rawTs = timing.sessionStartRaw || timing.takenAt || timing.closedAt || timing.lastMessageAt || '';
       const day = timing.day || String(rawTs).slice(0, 10);
@@ -1054,7 +1107,7 @@ export default function OverviewPage({ dataset, onNavigate }) {
       ids.add(String(timing.id || rawTs));
     }
     return ids.size;
-  }, [activeChatLineKey, latestSnap, activeLineData]);
+  }, [activeChatLineKey, latestSnap, activeLineData, liveChatLineData]);
 
   // МПСП: снимки закрытых дней; период может включать несколько дней —
   // итог и показатели усредняются только по дням, где есть данные.

@@ -65,9 +65,7 @@ export default function App() {
   const syncBusy = useRef(false);
   const runToken = useRef(0);
   const chatsBusy = useRef(false);
-  const requestedChatsTs = useRef(null);
-  const lastInteractionAt = useRef(0);
-  const autoReloadTimer = useRef(null);
+  const loadInFlight = useRef(null);
 
   const showToast = useCallback((toastValue) => {
     setToast(toastValue);
@@ -76,16 +74,27 @@ export default function App() {
   }, []);
 
   const load = useCallback(async () => {
+    // В dev-режиме StrictMode дважды запускает эффект загрузки: не допускаем
+    // параллельного чтения и парсинга 370+ МБ dataset.json (пик памяти).
+    if (loadInFlight.current) return loadInFlight.current;
+    const request = (async () => {
+      try {
+        const res = await fetch(`${DATASET_URL}?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        setDataset(json);
+        setError(null);
+        return json;
+      } catch (err) {
+        setError(err?.message || String(err));
+        return null;
+      }
+    })();
+    loadInFlight.current = request;
     try {
-      const res = await fetch(`${DATASET_URL}?t=${Date.now()}`, { cache: 'no-store' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
-      setDataset(json);
-      setError(null);
-      return json;
-    } catch (err) {
-      setError(err?.message || String(err));
-      return null;
+      return await request;
+    } finally {
+      if (loadInFlight.current === request) loadInFlight.current = null;
     }
   }, []);
 
@@ -312,51 +321,16 @@ export default function App() {
     pollChatsStatus();
     const id = setInterval(() => {
       if (!cancelled) pollChatsStatus();
-    }, 15000);
+    }, 5000);
     return () => {
       cancelled = true;
       clearInterval(id);
     };
   }, [pollChatsStatus]);
 
-  // Отслеживаем последнее действие пользователя, чтобы не перечитывать
-  // тяжёлый dataset.json (сотни МБ) посреди клика/ввода/скролла.
-  useEffect(() => {
-    const mark = () => { lastInteractionAt.current = Date.now(); };
-    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
-    events.forEach((name) => window.addEventListener(name, mark, { passive: true }));
-    return () => events.forEach((name) => window.removeEventListener(name, mark));
-  }, []);
-
-  // Когда фоновый сбор чатов сохранил новый срез — перечитываем датасет,
-  // но откладываем загрузку до паузы в действиях пользователя (4 с), чтобы
-  // парсинг большого JSON не подвешивал интерфейс во время работы с бордом.
-  useEffect(() => {
-    const ts = chatsJob.state?.snapshotTs;
-    if (!ts || !dataset) return undefined;
-    if (dataset.chats?.lastSnapshotTs === ts) return undefined;
-    if (requestedChatsTs.current === ts) return undefined;
-    requestedChatsTs.current = ts;
-    const tryReload = () => {
-      const active = document.activeElement;
-      const editing = Boolean(active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName));
-      const quietFor = Date.now() - (lastInteractionAt.current || 0);
-      if (editing || quietFor < 4000) {
-        autoReloadTimer.current = setTimeout(tryReload, 2000);
-        return;
-      }
-      autoReloadTimer.current = null;
-      load();
-    };
-    if (autoReloadTimer.current) clearTimeout(autoReloadTimer.current);
-    autoReloadTimer.current = setTimeout(tryReload, 1200);
-    return () => {
-      if (autoReloadTimer.current) {
-        clearTimeout(autoReloadTimer.current);
-        autoReloadTimer.current = null;
-      }
-    };
-  }, [chatsJob.state, dataset, load]);
+  // Фоновый сбор чатов больше не пересобирает dataset.json и не перечитывает
+  // его целиком в браузере: свежий срез текущего дня page «Чаты» запрашивает
+  // точечно через /api/chats/live при смене периода/линии и появлении среза.
 
   useEffect(() => {
     // При загрузке/обновлении страницы показываем сохранённый датасет без

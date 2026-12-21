@@ -542,7 +542,7 @@ function normalizeChatDetail(c, arrivals = null) {
   };
 }
 
-function normalizeLiveChatSnapshot(snap, directory = null, arrivals = null) {
+export function normalizeLiveChatSnapshot(snap, directory = null, arrivals = null) {
   const day = String(snap.day || '').slice(0, 10);
   const ts = snap.ts || String(snap.iso || '').slice(0, 19).replace('T', ' ');
   const lineKey = lineKeyOfSnapshot(snap);

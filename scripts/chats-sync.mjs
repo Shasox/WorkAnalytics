@@ -14,13 +14,14 @@
  * в мониторинг, даже если виджет ещё показывает их closed_cnt за день.
  *
  * Каждый снимок дописывается в append-only историю data/history/chats/<day>.jsonl
- * с полями lineKey/lineName; после сбора по всем линиям датасет пересобирается один раз.
+ * с полями lineKey/lineName. Полный dataset.json в фоне не пересобирается:
+ * исторические дни уже зафиксированы, а свежий срез текущего дня отдаётся по
+ * запросу через /api/chats/live (scripts/chats-live.mjs).
  * Cookies не логируются.
  */
-import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import {
-  ROOT, appendChatSnapshot, loadChatHistory, readChatsState, writeChatsState,
+  ROOT, appendChatSnapshot, loadChatHistoryForDays, readChatsState, writeChatsState,
 } from './history.mjs';
 import {
   fallbackOperatorName, isUsableOperatorName, loadOperatorDirectory, saveOperatorDirectory,
@@ -695,11 +696,13 @@ async function main() {
   const startedAt = new Date().toISOString();
   const startedMs = Date.now();
   const prevState = readChatsState();
-  const historyBefore = loadChatHistory();
 
   const now = mskNow();
   const { day } = now;
   const yesterday = previousDay(day);
+  // Фоновый цикл работает только с текущим днём: читаем один дневной JSONL,
+  // а не всю историю чатов (сотни МБ). Прошлые дни уже зафиксированы в dataset.json.
+  const historyBefore = loadChatHistoryForDays([day]);
 
   progress({ step: 'Чаты: счётчики линий…', done: 0, total: 5 });
 
@@ -879,22 +882,11 @@ async function main() {
     log(`KPI FG/CSAT: ${errorText(err)} (используется предыдущий снимок)`);
   }
 
-  progress({ step: 'Чаты: пересборка датасета…', done: 4, total: 5 });
-  const build = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'sync-data.mjs')], {
-    cwd: ROOT,
-    encoding: 'utf8',
-  });
-  if (build.stdout) {
-    for (const line of build.stdout.split(/\r?\n/).filter(Boolean)) log(line.replace(/^\[sync\]\s?/, ''));
-  }
-  let datasetError = null;
-  if (build.status !== 0) {
-    datasetError = (build.stderr || build.stdout || 'неизвестная ошибка').trim().slice(0, 300);
-    allErrors.push(`пересборка датасета: ${datasetError}`);
-    log(`Ошибка пересборки датасета: ${datasetError}`);
-  }
+  // Датасет в фоне не пересобирается: исторические дни уже зафиксированы,
+  // а свежий срез текущего дня отдаётся по запросу через GET /api/chats/live.
+  progress({ step: 'Чаты: сохранение среза…', done: 4, total: 5 });
   for (const state of Object.values(lineStates)) {
-    state.datasetRebuilt = build.status === 0;
+    state.datasetRebuilt = false;
   }
 
   const finishedAt = new Date().toISOString();
@@ -902,9 +894,8 @@ async function main() {
   const primaryState = lineStates[primaryKey] || Object.values(lineStates)[0] || {};
   const statesList = Object.values(lineStates);
   const allOk = statesList.length === CHAT_LINES.length
-    && statesList.every((s) => s.ok && s.complete !== false)
-    && build.status === 0;
-  const anyOk = statesList.some((s) => s.ok || s.rows > 0) && build.status === 0;
+    && statesList.every((s) => s.ok && s.complete !== false);
+  const anyOk = statesList.some((s) => s.ok || s.rows > 0);
   const combinedErrors = allErrors.slice();
   if (shiftWarnings.length) {
     // предупреждения по графикам уже добавлены в каждую линию
@@ -932,7 +923,7 @@ async function main() {
     complete: primaryState.complete !== false,
     errors: combinedErrors,
     warnings: primaryState.warnings || [],
-    datasetRebuilt: build.status === 0,
+    datasetRebuilt: false,
     linesCount: CHAT_LINES.length,
     lines: lineStates,
   };
@@ -945,7 +936,6 @@ async function main() {
   const allWarnings = statesList.flatMap((s) => s.warnings || []);
   for (const w of [...new Set(allWarnings)].slice(0, 3)) log(`⚠ ${w}`);
   progress({ step: 'Чаты: готово', done: 5, total: 5 });
-  if (build.status !== 0) process.exitCode = 1;
 }
 
 main().catch((err) => {

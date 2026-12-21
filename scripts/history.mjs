@@ -252,6 +252,46 @@ export function loadChatHistory() {
   return snapshots;
 }
 
+/**
+ * Читает снимки чатов только за указанные дни (файлы <day>.jsonl).
+ * Нужно для точечной сборки текущего дня без перечитывания всей истории.
+ * @param {string[]} days
+ * @returns {Array<object>}
+ */
+export function loadChatHistoryForDays(days = []) {
+  if (!fs.existsSync(CHATS_HISTORY_DIR)) return [];
+  const wanted = new Set(
+    (Array.isArray(days) ? days : [days])
+      .map((d) => String(d || '').slice(0, 10))
+      .filter(Boolean),
+  );
+  const snapshots = [];
+  const files = fs.readdirSync(CHATS_HISTORY_DIR)
+    .filter((name) => name.endsWith('.jsonl'))
+    .filter((name) => !wanted.size || wanted.has(name.replace(/\.jsonl$/i, '')))
+    .sort();
+  for (const name of files) {
+    let text = '';
+    try {
+      text = fs.readFileSync(path.join(CHATS_HISTORY_DIR, name), 'utf8');
+    } catch {
+      continue;
+    }
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const data = JSON.parse(trimmed);
+        if (data && data.day && Array.isArray(data.operators)) snapshots.push(data);
+      } catch {
+        // повреждённая строка — пропускаем, остальные снимки остаются доступны
+      }
+    }
+  }
+  snapshots.sort((a, b) => String(a.iso || a.ts || '').localeCompare(String(b.iso || b.ts || '')));
+  return snapshots;
+}
+
 export function loadLastChatSnapshot() {
   const all = loadChatHistory();
   return all.at(-1) || null;

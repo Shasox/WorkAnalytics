@@ -1124,7 +1124,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     && chatLineOptions.some((line) => (line.folder || line.key) === activeLine.chatLineKey)
     ? activeLine.chatLineKey
     : null;
-  const lineData = useMemo(() => {
+  const baseLineData = useMemo(() => {
     if (!activeChatLineKey) {
       return {
         line: { key: activeLine.id, name: activeLine.label, folder: '', channels: [] },
@@ -1147,12 +1147,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       liveSnapshots: 0,
     };
   }, [dataset, activeChatLineKey, activeLine, defaultLineKey]);
-  const days = lineData.days || [];
-  const snapshots = lineData.snapshots || [];
-  const handoffsAll = lineData.handoffs || [];
-  const chatTimings = lineData.chatTimings || [];
-  const lineName = activeLine?.label || dataset.chats.line?.name || '1-я линия ЭДО';
-  const latestDataDay = days.at(-1) || new Date().toISOString().slice(0, 10);
+  const baseLatestDataDay = (baseLineData.days || []).at(-1) || '';
 
   const [chatRange, setChatRange] = usePersistentState('chats.range', null);
   const [group, setGroup] = usePersistentState('chats.group', '');
@@ -1195,6 +1190,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const [reportLinkCopied, setReportLinkCopied] = useState(null);
   const reportLinkTimer = useRef(null);
   const [reportError, setReportError] = useState(null);
+  const [liveSlice, setLiveSlice] = useState(null);
 
   useEffect(() => {
     if (!collectOpen) return undefined;
@@ -1230,12 +1226,16 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     && anchorToDay('day', chatRange.end)
     ? chatRange
     : null;
+  const todayDay = mskTodayDay();
+  const defaultRangeDay = baseLatestDataDay && baseLatestDataDay >= todayDay
+    ? baseLatestDataDay
+    : todayDay;
   const rangeStart = restoredRange
     ? (restoredRange.start <= restoredRange.end ? restoredRange.start : restoredRange.end)
-    : latestDataDay;
+    : defaultRangeDay;
   const rangeEnd = restoredRange
     ? (restoredRange.start <= restoredRange.end ? restoredRange.end : restoredRange.start)
-    : latestDataDay;
+    : defaultRangeDay;
   const rangeDays = rangeDaysCount(rangeStart, rangeEnd);
   const isSingleDay = rangeStart === rangeEnd;
   const chartStepMinutes = isSingleDay ? 1 : chartStepMinutesForDays(rangeDays);
@@ -1249,7 +1249,94 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   // оставляем только итоговые «Завершено» и «Возобновлено». Диаграмма
   // «Динамика показателей» продолжает показывать исторические метрики
   // («Новые», «В работе», «Неотвеченные», «Отвеченные» и др.) по срезам.
-  const isClosedDay = rangeEnd < mskTodayDay();
+  const isClosedDay = rangeEnd < todayDay;
+
+  // Свежий срез текущего дня запрашиваем только когда выбранный период его
+  // включает (при смене линии/периода и при появлении нового фонового среза).
+  // Исторические дни уже зафиксированы в dataset.json и не перезагружаются.
+  const rangeIncludesToday = Boolean(activeChatLineKey)
+    && rangeStart <= todayDay && rangeEnd >= todayDay;
+  const liveSnapshotKey = chatsSync?.state?.snapshotTs || '';
+  useEffect(() => {
+    if (!rangeIncludesToday || !activeChatLineKey) {
+      setLiveSlice(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+    const fetchLive = async () => {
+      try {
+        const res = await fetch(
+          `/api/chats/live?lineKey=${encodeURIComponent(activeChatLineKey)}&day=${encodeURIComponent(todayDay)}`,
+          { cache: 'no-store', signal: controller.signal },
+        );
+        if (!res.ok) return;
+        const json = await res.json().catch(() => null);
+        if (cancelled || !json?.ok) return;
+        setLiveSlice({
+          lineKey: json.lineKey || activeChatLineKey,
+          day: json.day || todayDay,
+          lineData: json.lineData || null,
+          fetchedAt: json.fetchedAt || null,
+        });
+      } catch {
+        // оставляем предыдущий срез; следующий тик/смена периода повторит запрос
+      }
+    };
+    fetchLive();
+    const timer = setInterval(fetchLive, 15000);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [activeChatLineKey, rangeIncludesToday, todayDay, liveSnapshotKey]);
+
+  const lineData = useMemo(() => {
+    const base = baseLineData;
+    const live = liveSlice?.lineData;
+    if (!live || liveSlice.lineKey !== activeChatLineKey || liveSlice.day !== todayDay) {
+      return base;
+    }
+    const snapshots = [
+      ...(base.snapshots || []).filter((snap) => String(snap.day || '') !== todayDay),
+      ...(live.snapshots || []),
+    ].sort((a, b) => String(a.ts || '').localeCompare(String(b.ts || '')));
+    const chatTimings = [
+      ...(base.chatTimings || []).filter((t) => String(t.day || '').slice(0, 10) !== todayDay),
+      ...(live.chatTimings || []).filter((t) => String(t.day || '').slice(0, 10) === todayDay),
+    ];
+    const handoffs = [
+      ...(base.handoffs || []).filter((h) => String(h.day || '').slice(0, 10) !== todayDay),
+      ...(live.handoffs || []).filter((h) => String(h.day || '').slice(0, 10) === todayDay),
+    ];
+    const operatorMap = new Map();
+    for (const op of base.operators || []) {
+      const key = op.uuid || op.id || op.name;
+      if (key) operatorMap.set(String(key), op);
+    }
+    for (const op of live.operators || []) {
+      const key = op.uuid || op.id || op.name;
+      if (key) operatorMap.set(String(key), { ...(operatorMap.get(String(key)) || {}), ...op });
+    }
+    const daysSet = new Set([...(base.days || []), ...(live.days || [])]);
+    return {
+      ...base,
+      days: [...daysSet].sort(),
+      snapshots,
+      chatTimings,
+      handoffs,
+      operators: [...operatorMap.values()].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ru')),
+      lastSnapshotTs: live.lastSnapshotTs || base.lastSnapshotTs,
+    };
+  }, [baseLineData, liveSlice, activeChatLineKey, todayDay]);
+
+  const days = lineData.days || [];
+  const snapshots = lineData.snapshots || [];
+  const handoffsAll = lineData.handoffs || [];
+  const chatTimings = lineData.chatTimings || [];
+  const lineName = activeLine?.label || dataset.chats.line?.name || '1-я линия ЭДО';
+  const latestDataDay = days.at(-1) || baseLatestDataDay || todayDay;
 
   useEffect(() => {
     setDetailVisibleLimit(DETAIL_VISIBLE_INITIAL);
