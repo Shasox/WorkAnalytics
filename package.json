@@ -25,6 +25,7 @@
     "saby:sync": "node scripts/saby-sync.mjs",
     "kpi:sync": "node scripts/kpi-sync.mjs",
     "chats:sync": "node scripts/chats-sync.mjs",
+    "chats:client-response": "node --max-old-space-size=4096 scripts/chats-client-response.mjs",
     "schedule:sync": "node scripts/schedule-violations-sync.mjs",
     "dev": "vite",
     "build": "vite build",

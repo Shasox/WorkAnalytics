@@ -125,7 +125,7 @@ function personShortKey(value) {
   return parts.length >= 2 ? `${parts[0]} ${parts[1]}` : (parts[0] || '');
 }
 
-function samePersonName(a, b) {
+export function samePersonName(a, b) {
   if (!a || !b) return false;
   const na = normalizePersonName(a);
   const nb = normalizePersonName(b);
@@ -133,6 +133,57 @@ function samePersonName(a, b) {
   if (na === nb) return true;
   const ka = personShortKey(a);
   return Boolean(ka) && ka === personShortKey(b);
+}
+
+/**
+ * Среднее время ответа клиента: от сообщения оператора до следующего
+ * сообщения клиента (как в scripts/chat-timings.mjs). Несколько сообщений
+ * оператора подряд берут последнее; после первого ответа клиента ожидание
+ * закрывается. Возвращает длительности в секундах по сессии/сегменту.
+ */
+export function collectClientResponseDurations(events, {
+  startMs = null,
+  endMs = null,
+  isOperatorMessage,
+} = {}) {
+  if (typeof isOperatorMessage !== 'function') return [];
+  const sorted = (events || [])
+    .filter((ev) => ev && ev.type === 'message' && !ev.robot && Number.isFinite(Number(ev.atMs)))
+    .map((ev) => ({ ...ev, atMs: Number(ev.atMs) }))
+    .sort((a, b) => a.atMs - b.atMs);
+  const durations = [];
+  let lastOperatorMsgMs = null;
+  for (const ev of sorted) {
+    if (endMs != null && ev.atMs > endMs + 1500) break;
+    if (startMs != null && ev.atMs < startMs - 1500) continue;
+    if (isOperatorMessage(ev)) {
+      lastOperatorMsgMs = ev.atMs;
+      continue;
+    }
+    if (lastOperatorMsgMs != null && ev.atMs >= lastOperatorMsgMs) {
+      durations.push(Math.max(0, Math.round((ev.atMs - lastOperatorMsgMs) / 1000)));
+      lastOperatorMsgMs = null;
+    }
+  }
+  return durations;
+}
+
+export function summarizeClientResponseDurations(durations) {
+  const list = Array.isArray(durations) ? durations.filter((v) => Number.isFinite(Number(v))) : [];
+  const clientResponseCount = list.length;
+  const clientResponseTotalSec = clientResponseCount
+    ? list.reduce((sum, value) => sum + Number(value), 0)
+    : 0;
+  return {
+    clientResponseSec: clientResponseCount
+      ? Math.round(clientResponseTotalSec / clientResponseCount)
+      : null,
+    clientResponseCount,
+    clientResponseTotalSec,
+    maxClientResponseSec: clientResponseCount
+      ? Math.max(...list.map(Number))
+      : null,
+  };
 }
 
 /** Дата/время печатной формы: число Excel (локальные дата/время) или строка. */
@@ -387,6 +438,10 @@ function buildFallbackPrintedTiming(p, operatorUuid) {
     iterationSec: null,
     iterationsCount: null,
     solutionSec: p.solutionSec,
+    clientResponseSec: null,
+    clientResponseCount: 0,
+    clientResponseTotalSec: 0,
+    maxClientResponseSec: null,
     resumed: false,
     segment: 1,
     segmentsTotal: 1,
@@ -551,6 +606,11 @@ function buildEnrichedPrintedTiming(p, enrich, operatorUuid) {
     solutionEndMs = safeTakenMs;
     solutionSec = safeTakenMs != null ? 0 : null;
   }
+  const clientResponseDurationsSec = collectClientResponseDurations(events, {
+    startMs: safeTakenMs,
+    endMs,
+    isOperatorMessage,
+  });
   const clientMessageTimes = events
     .filter((ev) => (
       ev.type === 'message'
@@ -607,6 +667,7 @@ function buildEnrichedPrintedTiming(p, enrich, operatorUuid) {
     iterationSec,
     iterationsCount,
     solutionSec,
+    ...summarizeClientResponseDurations(clientResponseDurationsSec),
     resumed,
     segment: sessionNo,
     segmentsTotal: sessionsTotal,
@@ -923,6 +984,11 @@ function buildEscalationTimingsForChat({
   const noReply = lastReplyMs == null;
   const solutionEndMs = noReply ? takenMs : lastReplyMs;
   const solutionSec = Math.max(0, Math.round((solutionEndMs - takenMs) / 1000));
+  const clientResponseDurationsSec = collectClientResponseDurations(events, {
+    startMs: takenMs,
+    endMs: closedTransferMs,
+    isOperatorMessage: isOpMessage,
+  });
   const clientMessageTimes = events
     .filter((ev) => (
       ev.type === 'message'
@@ -982,6 +1048,7 @@ function buildEscalationTimingsForChat({
     iterationSec,
     iterationsCount,
     solutionSec,
+    ...summarizeClientResponseDurations(clientResponseDurationsSec),
     resumed: reopensBefore.length > 0,
     segment: sessionNo,
     segmentsTotal: sessionsTotal,
@@ -1069,6 +1136,11 @@ function buildEscalationTimingsForChat({
   } else if (closedMs != null) {
     l2SolutionEndMs = closedMs;
   }
+  const l2ClientResponseDurationsSec = collectClientResponseDurations(events, {
+    startMs: line2TakeMs ?? transferMs,
+    endMs: line2EndMs,
+    isOperatorMessage: is2LOperatorMessage,
+  });
   const line2Timing = {
     key: `${chatId}:s1:1`,
     id: chatId,
@@ -1103,6 +1175,7 @@ function buildEscalationTimingsForChat({
     solutionSec: l2SolutionEndMs != null && line2TakeMs != null
       ? Math.max(0, Math.round((l2SolutionEndMs - line2TakeMs) / 1000))
       : null,
+    ...summarizeClientResponseDurations(l2ClientResponseDurationsSec),
     resumed: allReopens.some((ev) => ev.atMs > transferMs + 1000),
     segment: 1,
     segmentsTotal: 1,

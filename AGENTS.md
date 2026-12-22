@@ -34,6 +34,7 @@
 | `npm run saby:sync` | синхронизация отсутствий/реестра/нарушений графика (`-- --full`, `-- --months=YYYY-MM,...`) |
 | `npm run kpi:sync` | месячный KPI FG/CSAT (схема 4893) и фиксация снимков МПСП |
 | `npm run chats:sync` | один ручной цикл сбора срезов чатов |
+| `npm run chats:client-response` | дозаполнить `clientResponse*` в исторических импортах (`-- --days=YYYY-MM-DD,...` или `-- --all`), затем `npm run sync` |
 | `npm run schedule:sync` | анализ нарушений графика за день/период |
 | `npm run preview` | просмотр production-сборки |
 
@@ -107,6 +108,11 @@
   отдают `backgroundEnabled: true`), `/api/chats/refresh` работает; ручные `chats:sync` /
   `saby:sync` и `POST /api/saby/refresh` тоже доступны.
 - «Итерации» в интерфейсе называются «Сообщения».
+- Среднее время ответа клиента (`clientResponseSec/Count/TotalSec/max`) считается и в
+  живых (`chat-timings.mjs`), и в импортированных таймингах (`printed-chat-list.mjs`);
+  для старых импортов без этих полей — `npm run chats:client-response -- --days=...`
+  (или `--all`) + `npm run sync`. Карточка «Время решения» показывает
+  `ср. ответ клиента` только при наличии замеров, fallback-строки без анализа — «—».
 
 ### Планирование и «Распределение»
 
