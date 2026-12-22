@@ -21,14 +21,15 @@ const REPORTS_DIR = path.join(ROOT, 'data', 'reports');
 // Полная пересборка датасета в фоне не выполняется — только дозапись среза в историю.
 const CHATS_INTERVAL_MS = 15 * 1000;
 const CHATS_INITIAL_DELAY_MS = 4000;
-// Фоновый сбор чатов выключен: срезы в data/history/chats/<день>.jsonl автоматически
-// не пишутся. Чтобы включить, поставить true и перезапустить dev-сервер.
-const CHATS_BACKGROUND_ENABLED = false;
-// Автоматическая выгрузка отсутствий/реестра/графика из Saby выключена: синхронизация
-// не запускается по таймеру (только вручную кнопкой «Обновить»).
+// Фоновый сбор чатов включён: первый срез через 4 секунды после старта dev-сервера,
+// далее с интервалом CHATS_INTERVAL_MS. Чтобы остановить, поставить false и перезапустить dev-сервер.
+const CHATS_BACKGROUND_ENABLED = true;
+// Автоматическая выгрузка отсутствий/реестра/графика из Saby включена: при старте
+// dev-сервера проверяем последний успешный запуск и запускаем синхронизацию, если прошло
+// больше SABY_AUTO_INTERVAL_MS; далее каждые 6 часов.
 const SABY_AUTO_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const SABY_AUTO_INITIAL_DELAY_MS = 5000;
-const SABY_BACKGROUND_ENABLED = false;
+const SABY_BACKGROUND_ENABLED = true;
 
 const SABY_JOB = globalThis.__workpulseSabyJob || (globalThis.__workpulseSabyJob = {
   running: false,

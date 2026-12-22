@@ -103,8 +103,9 @@
   >512 МБ (V8 `ERR_STRING_TOO_LONG`). Использовать `forEachJsonlLine` из `scripts/history.mjs`.
 - `/api/chats/live` кэшируется по `(lineKey, day)` + отпечатку файла `size:mtimeMs`.
 - Флаги `CHATS_BACKGROUND_ENABLED` и `SABY_BACKGROUND_ENABLED` в `vite.config.js` сейчас
-  `false`: таймеры не запускаются, `/api/chats/refresh` отвечает 409; ручные `chats:sync` /
-  `saby:sync` и `POST /api/saby/refresh` работают.
+  `true`: таймеры запускаются с dev-сервером (`/api/chats/status`, `/api/saby/status`
+  отдают `backgroundEnabled: true`), `/api/chats/refresh` работает; ручные `chats:sync` /
+  `saby:sync` и `POST /api/saby/refresh` тоже доступны.
 - «Итерации» в интерфейсе называются «Сообщения».
 
 ### Планирование и «Распределение»

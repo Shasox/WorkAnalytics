@@ -22,11 +22,11 @@ npm run dev
 
 При `npm run dev` датасет собирается из истории и исходных файлов (`predev`). При
 открытии/обновлении страницы ГестAPPо показывает сохранённый датасет и не блокирует
-загрузку синхронизацией Saby. **Автоматическая фоновая выгрузка выключена**
-(`SABY_BACKGROUND_ENABLED = false` и `CHATS_BACKGROUND_ENABLED = false` в
+загрузку синхронизацией Saby. **Автоматическая фоновая выгрузка включена**
+(`SABY_BACKGROUND_ENABLED = true` и `CHATS_BACKGROUND_ENABLED = true` в
 `vite.config.js`): синхронизация Saby по таймеру (отсутствия, реестр сотрудников,
 нарушения графика, `SABY_AUTO_INTERVAL_MS = 6 ч`) и фоновый сбор чатов каждые 15 секунд
-не запускаются. Ручной запуск Saby-синхронизации остаётся доступен через
+запускаются автоматически, а также доступен ручной запуск через
 `npm run saby:sync` / `POST /api/saby/refresh` / кнопку **«Обновить данные»**. Обычный
 запуск обновляет текущий месяц и добирает месяцы без снимков Saby из последних трёх;
 полное обновление трёх месяцев — `npm run saby:sync -- --full`, разовая загрузка
@@ -34,7 +34,7 @@ npm run dev
 показывается в сайдбаре и верхней плашке, после завершения датасет перезагружается и
 выводится тост (в production-сборке без dev-API — пересборка из локальных источников).
 
-Когда фоновый сбор чатов включён (`CHATS_BACKGROUND_ENABLED = true`), dev-сервер каждые
+Фоновый сбор чатов (`CHATS_BACKGROUND_ENABLED = true`) каждые
 15 секунд (`CHATS_INTERVAL_MS`) запускает сбор из виджетов контакт-центра Saby (первый
 срез — через несколько секунд после старта). Срезы с ID чатов дописываются в
 `data/history/chats/<день>.jsonl`; полный `dataset.json` в фоне **не пересобирается** —
@@ -44,12 +44,12 @@ npm run dev
 синхронизации Saby (`backgroundEnabled`, `nextRunAt`, `lastTrigger`, `intervalMs`,
 `state`) отдаётся `GET /api/saby/status`.
 
-> **Фоновый сбор чатов выключен**: в `vite.config.js` стоит
-> `CHATS_BACKGROUND_ENABLED = false` и `SABY_BACKGROUND_ENABLED = false` — таймеры не
-> запускаются, `GET /api/chats/status` и `GET /api/saby/status` отдают
-> `backgroundEnabled: false`, `nextRunAt: null`, кнопка обновления чатов отвечает 409
-> «Фоновый сбор чатов приостановлен». Чтобы включить, поставьте `true` и перезапустите
-> dev-сервер. Разовые команды `npm run chats:sync` / `npm run saby:sync` доступны вручную.
+> **Фоновый сбор чатов включён**: в `vite.config.js` стоит
+> `CHATS_BACKGROUND_ENABLED = true` и `SABY_BACKGROUND_ENABLED = true` — таймеры
+> запускаются вместе с dev-сервером, `GET /api/chats/status` и `GET /api/saby/status`
+> отдают `backgroundEnabled: true`, кнопка обновления чатов запускает
+> `POST /api/chats/refresh`. Чтобы остановить, поставьте `false` и перезапустите
+> dev-сервер. Разовые команды `npm run chats:sync` / `npm run saby:sync` также доступны.
 
 ## Что уже есть
 
@@ -1306,8 +1306,8 @@ npm run dev
   JSONL. События `chats.handoffs` считаются по всей истории.
 - Фоновый планировщик живёт в `vite.config.js` (только dev-сервер): первый запуск через
   несколько секунд после старта, далее каждые 15 секунд (`CHATS_INTERVAL_MS`); защита от
-  параллельного запуска, прогресс (`PROGRESS {...}`) и логи без cookies. Сейчас выключен
-  (`CHATS_BACKGROUND_ENABLED = false`).
+  параллельного запуска, прогресс (`PROGRESS {...}`) и логи без cookies. Сейчас включён
+  (`CHATS_BACKGROUND_ENABLED = true`).
 
 ### KPI FG/CSAT и снимки МПСП
 

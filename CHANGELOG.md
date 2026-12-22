@@ -110,13 +110,13 @@
 
 ### Изменено
 
-- **Фоновая выгрузка выключена:** в `vite.config.js` выставлены
-  `CHATS_BACKGROUND_ENABLED = false` и `SABY_BACKGROUND_ENABLED = false` — фоновый сбор
-  чатов каждые 15 секунд и автоматическая синхронизация Saby по таймеру не запускаются;
-  `/api/chats/status` и `/api/saby/status` отдают `backgroundEnabled: false` и
-  `nextRunAt: null`, кнопка обновления чатов отвечает 409 «Фоновый сбор чатов
-  приостановлен». Ручные `npm run chats:sync` / `npm run saby:sync` и ручная
-  Saby-синхронизация остаются доступны.
+- **Фоновая выгрузка включена:** в `vite.config.js` выставлены
+  `CHATS_BACKGROUND_ENABLED = true` и `SABY_BACKGROUND_ENABLED = true` — фоновый сбор
+  чатов каждые 15 секунд и автоматическая синхронизация Saby по таймеру запускаются
+  вместе с dev-сервером; `/api/chats/status` и `/api/saby/status` отдают
+  `backgroundEnabled: true` и `nextRunAt`, кнопка обновления чатов запускает
+  `POST /api/chats/refresh`. Ручные `npm run chats:sync` / `npm run saby:sync` также
+  доступны.
 - **МПСП считается только по сотрудникам, которые в этот день обрабатывали чаты:**
   в знаменатель FG/CSAT и в детализацию больше не попадают сотрудники без чатовой
   активности за день (раньше FG/CSAT брались по всему KPI-снимку группы, а в детализации
