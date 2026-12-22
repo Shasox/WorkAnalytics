@@ -459,13 +459,19 @@ function buildEnrichedPrintedTiming(p, enrich, operatorUuid) {
   if (safeTakenMs != null) {
     let matchedStep = null;
     for (const step of steps) {
-      const take = Number(step?.takeAtMs);
+      if (step?.takeAtMs == null) continue;
+      const take = Number(step.takeAtMs);
       if (!Number.isFinite(take)) continue;
       const diff = Math.abs(take - safeTakenMs);
       if (diff <= 120000 && (!matchedStep || diff < matchedStep.diff)) matchedStep = { step, diff };
     }
-    if (matchedStep && Number.isFinite(Number(matchedStep.step.queueAtMs))) {
-      reactionStartMs = Number(matchedStep.step.queueAtMs);
+    if (matchedStep && matchedStep.step.queueAtMs != null) {
+      const queueAtMs = Number(matchedStep.step.queueAtMs);
+      // null/NaN нельзя приводить к 0 (Number(null) === 0): иначе реакция
+      // считается от 1970-01-01 и превращается в десятки тысяч дней.
+      if (Number.isFinite(queueAtMs) && queueAtMs > 0 && queueAtMs <= safeTakenMs + 2000) {
+        reactionStartMs = Math.min(queueAtMs, safeTakenMs);
+      }
     }
   }
   if (reactionStartMs == null && safeTakenMs != null) {
@@ -856,13 +862,17 @@ function buildEscalationTimingsForChat({
   let reactionStartMs = null;
   let matchedStep = null;
   for (const step of lineSteps) {
-    const take = Number(step?.takeAtMs);
+    if (step?.takeAtMs == null) continue;
+    const take = Number(step.takeAtMs);
     if (!Number.isFinite(take)) continue;
     const diff = Math.abs(take - takenMs);
     if (diff <= 120000 && (!matchedStep || diff < matchedStep.diff)) matchedStep = { step, diff };
   }
-  if (matchedStep && Number.isFinite(Number(matchedStep.step.queueAtMs))) {
-    reactionStartMs = Number(matchedStep.step.queueAtMs);
+  if (matchedStep && matchedStep.step.queueAtMs != null) {
+    const queueAtMs = Number(matchedStep.step.queueAtMs);
+    if (Number.isFinite(queueAtMs) && queueAtMs > 0 && queueAtMs <= takenMs + 2000) {
+      reactionStartMs = Math.min(queueAtMs, takenMs);
+    }
   }
   if (reactionStartMs == null) {
     const candidates = [];
