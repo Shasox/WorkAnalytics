@@ -907,6 +907,30 @@ function timingClientResponseTitle(t) {
   return `Среднее время ответа клиента после сообщения оператора: ${fmtDuration(sec)}${cnt > 0 ? ` (замеров: ${fmtNum(cnt)})` : ''}`;
 }
 
+function finiteTimingSec(value) {
+  if (value == null) return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+/** Значение столбца «Решение» для сортировки — то же, что показано в ячейке. */
+function timingSolutionSortSec(t) {
+  if (!t) return null;
+  if (t.noReply) {
+    if (t.status === 'transferred') return null;
+    return finiteTimingSec(t.heldSec != null ? t.heldSec : (t.solutionSec ?? 0));
+  }
+  return finiteTimingSec(t.solutionSec);
+}
+
+/** Столбцы «Детализации по времени», по которым можно сортировать кликом по заголовку. */
+const TIME_SORT_COLUMNS = {
+  clientResponse: timingClientResponseSec,
+  reaction: (t) => finiteTimingSec(t?.reactionSec),
+  iteration: (t) => finiteTimingSec(t?.iterationSec),
+  solution: timingSolutionSortSec,
+};
+
 const TIME_METRIC_KEYS = ['reaction', 'iteration', 'iterationCount', 'solution'];
 
 /** Полный набор метрик для карточек времени по выборке таймингов. */
@@ -1179,6 +1203,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
   const [detailStatus, setDetailStatus] = usePersistentState('chats.detailStatus', 'closed');
   const [expandedDetailChats, setExpandedDetailChats] = useState(() => new Set());
   const [timeFilters, setTimeFilters] = usePersistentState('chats.timeFilters', { reaction: '', iteration: '', solution: '' });
+  const [timeSort, setTimeSort] = usePersistentState('chats.timeSort', { key: '', dir: '' });
   const [timeStatusFilter, setTimeStatusFilter] = usePersistentState('chats.timeStatusFilter', '');
   const [timeEmployeeFilter, setTimeEmployeeFilter] = usePersistentState('chats.timeEmployeeFilter', []);
   const [timeChatQuery, setTimeChatQuery] = usePersistentState('chats.timeChatQuery', '');
@@ -1233,6 +1258,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     setSelectedEmployees([]);
     setDetailStatus('closed');
     setTimeFilters({ reaction: '', iteration: '', solution: '' });
+    setTimeSort({ key: '', dir: '' });
     setTimeStatusFilter('');
     setTimeEmployeeFilter([]);
     setTimeChatQuery('');
@@ -1368,7 +1394,7 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
 
   useEffect(() => {
     setTimeVisibleLimit(TIME_VISIBLE_INITIAL);
-  }, [rangeStart, rangeEnd, group, selectedEmployees, timeFilters, timeStatusFilter, timeEmployeeFilter, timeChatQuery, activeLineId]);
+  }, [rangeStart, rangeEnd, group, selectedEmployees, timeFilters, timeStatusFilter, timeEmployeeFilter, timeChatQuery, activeLineId, timeSort?.key, timeSort?.dir]);
 
   const rangeLabel = isSingleDay ? fmtDayLabel(rangeStart) : fmtRange(rangeStart, rangeEnd);
 
@@ -2276,6 +2302,9 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
     return map;
   }, [scopedHandoffs]);
 
+  const activeTimeSortKey = timeSort && TIME_SORT_COLUMNS[timeSort.key] ? timeSort.key : '';
+  const activeTimeSortDir = activeTimeSortKey && (timeSort.dir === 'asc' || timeSort.dir === 'desc') ? timeSort.dir : '';
+
   const timeFiltered = useMemo(() => {
     const matches = (value, mode, limit) => {
       if (!mode) return true;
@@ -2313,10 +2342,70 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
       return true;
     });
   }, [scopedTimings, timeFilters, timeStatusFilter, timeEmployeeFilter, timeChatQuery, handoffsByChat]);
+
+  const timeSorted = useMemo(() => {
+    if (!activeTimeSortKey || !activeTimeSortDir) return timeFiltered;
+    const accessor = TIME_SORT_COLUMNS[activeTimeSortKey];
+    const direction = activeTimeSortDir === 'asc' ? 1 : -1;
+    return timeFiltered
+      .map((t, index) => ({ t, index, value: accessor(t) }))
+      .sort((a, b) => {
+        const aMissing = a.value == null;
+        const bMissing = b.value == null;
+        if (aMissing || bMissing) {
+          if (aMissing && bMissing) return a.index - b.index;
+          return aMissing ? 1 : -1;
+        }
+        const diff = (a.value - b.value) * direction;
+        return diff !== 0 ? diff : a.index - b.index;
+      })
+      .map((entry) => entry.t);
+  }, [timeFiltered, activeTimeSortKey, activeTimeSortDir]);
+
   const timeFilteredVisible = useMemo(
-    () => timeFiltered.slice(0, timeVisibleLimit),
-    [timeFiltered, timeVisibleLimit],
+    () => timeSorted.slice(0, timeVisibleLimit),
+    [timeSorted, timeVisibleLimit],
   );
+
+  const handleTimeSort = (key) => {
+    setTimeSort((prev) => {
+      const prevKey = prev && TIME_SORT_COLUMNS[prev.key] ? prev.key : '';
+      const prevDir = prevKey && (prev.dir === 'asc' || prev.dir === 'desc') ? prev.dir : '';
+      if (prevKey !== key) return { key, dir: 'desc' };
+      if (prevDir === 'desc') return { key, dir: 'asc' };
+      return { key: '', dir: '' };
+    });
+  };
+
+  const renderTimeSortHeader = (key, label, title) => {
+    const isActive = activeTimeSortKey === key && activeTimeSortDir;
+    const hint = isActive === 'desc'
+      ? 'Сортировка по убыванию — нажмите для возрастания'
+      : isActive === 'asc'
+        ? 'Сортировка по возрастанию — нажмите, чтобы убрать сортировку'
+        : 'Нажмите для сортировки по убыванию';
+    return (
+      <th
+        className="num time-detail-sort-th"
+        aria-sort={isActive === 'desc' ? 'descending' : isActive === 'asc' ? 'ascending' : 'none'}
+      >
+        <button
+          type="button"
+          className={`time-detail-sort-btn${isActive ? ' is-active' : ''}`}
+          onClick={() => handleTimeSort(key)}
+          title={`${title ? `${title}. ` : ''}${hint}`}
+        >
+          <span>{label}</span>
+          <ChevronDown
+            size={13}
+            strokeWidth={2.4}
+            aria-hidden="true"
+            className={`time-detail-sort-icon${isActive === 'asc' ? ' is-asc' : ''}`}
+          />
+        </button>
+      </th>
+    );
+  };
 
   const scopedLiveSnapshots = useMemo(
     () => scopedSnapshots.filter((s) => s.source === 'live'),
@@ -4279,10 +4368,10 @@ export default function ChatsPage({ dataset, chatsSync = null }) {
                     <th>Клиент</th>
                     <th>Оператор</th>
                     <th>Статус</th>
-                    <th className="num" title="Среднее время ответа клиента в чате после сообщения оператора">Ответ клиента</th>
-                    <th className="num">Реакция</th>
-                    <th className="num">Ср. итерация</th>
-                    <th className="num">Решение</th>
+                    {renderTimeSortHeader('clientResponse', 'Ответ клиента', 'Среднее время ответа клиента в чате после сообщения оператора')}
+                    {renderTimeSortHeader('reaction', 'Реакция')}
+                    {renderTimeSortHeader('iteration', 'Ср. итерация')}
+                    {renderTimeSortHeader('solution', 'Решение')}
                     <th className="time-detail-spacer" aria-hidden="true" />
                   </tr>
                 </thead>
