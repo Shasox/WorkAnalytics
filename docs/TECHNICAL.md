@@ -1130,6 +1130,31 @@ npm run dev
 
 ### Задачи → Проработки
 
+- **Вкладка «Эскалация»** (`src/components/EscalationAnalysisPanel.jsx`, рядом с вкладкой
+  «Проработки» в `WorksPage.jsx`; `works.activeTab`): поле «Ссылка на обращение»
+  (`https://online.saby.ru/doc/<uuid>`) и поле «Дополнительные рекомендации» (если пусто —
+  шаги берутся из поля обращения «Дополнительные рекомендации» или из ответа 2-й линии в
+  «Ленте»). `POST /api/escalation/analyze` (`scripts/escalation-analysis.mjs`,
+  `scripts/escalation-api.mjs`) загружает обращение с cookies Saby и разбирает:
+  - «С чем обратился клиент», «Вид обращения» (название скрипта), «Решение»,
+    «Дополнительные рекомендации» (в т.ч. `<ol><li>` как шаги), комментарии «Ленты»
+    (`data-qa="edo3-Comment__..."`, последний — ответ 2-й линии при переводе в
+    «Завершение»), UUID чата (`/consultations/<uuid>` или `"Chat"`), `ScriptsIds` и
+    FAQ-ссылку вида;
+  - скрипт через `SaleScripts.ScriptRoute.Read` (`https://online.saby.ru/sale_scripts/service/`),
+    узлы `Nodes` (названия/описания/порядок);
+  - чат через `Consultation.EventsList` с текстами сообщений
+    (`extractChatEventData(..., { includeText: true })`); граница эскалации — первый
+    `line_transfer` в каналы 2л (`2834849`, `2834853`).
+  Локальное сопоставление шагов с сообщениями операторов 1л до эскалации: токенизация,
+  проверка ключевых фраз в кавычках, последовательное прохождение шагов; результат —
+  пройденные шаги с цитатами/временем, первый непройденный шаг, сообщения вне скрипта,
+  темы отклонения (логи, архив, e-mail, обновление ВО), вердикт «Не дошёл до решения по
+  скрипту + рекомендации согласно тексту взаимодействия 1л с клиентом» и полный диалог 1л.
+  Пример: обращение `01a2882b-c4dc-7887-8674-a8f1b2cc14a1` (№65468114, чат
+  `01a28829-4221-7a00-af4a-bb5ad6a765ec`, ответ 2л — Рыбалкина Анна): шаг 1 из 6
+  подтверждён в 11:14, шаг 2 не отработан, эскалация в 11:24 после сбора логов/e-mail.
+
 - Подраздел «Задачи → Проработки» (`#works`, страница `src/pages/WorksPage.jsx`,
   пункт в аккордеоне «Задачи» рядом с «Негативами»). Записи создаются из модальных окон
   «Сводка → МПСП → Детализация»: у каждого проблемного чата (чатовые показатели), аудита FG
@@ -1524,6 +1549,7 @@ npm run dev
 | `PUT` | `/api/works/<id>` | обновить проработку (причина, мера, ссылки, файлы, `updatedAt`) |
 | `POST` | `/api/works/upload` | загрузка файла проработки (base64 JSON, до 15 МБ) в `data/works/files/` |
 | `GET` | `/api/works/files/<storedName>` | открыть/скачать прикреплённый к проработке файл |
+| `POST` | `/api/escalation/analyze` | разбор обращения Saby (`docUrl`), скрипта, ответа 2л в «Ленте» и диалога 1л до эскалации; `recommendations` — шаги решения; возвращает `doc`, `script`, `recommendations`, `chat`, `evaluation`, `verdict` |
 | `POST` | `/api/collect/upload` | загрузка XML/XLS(X)-файла (base64 JSON), разбор и при необходимости импорт исторических срезов + пересборка датасета |
 | `POST` | `/api/collect/report` | формирование отчёта (`reportType: main | test_2l`) за период; возвращает `filename` (.sabydoc), `sabydocBase64`, `html` для предпросмотра, `shareUrl` / `sharePath` / `shareSabydocUrl` (публичная ссылка в локальной сети) и `summary` |
 | `GET` | `/reports/<token>` | публичная HTML-версия сформированного отчёта (без авторизации, по случайному токену; `Cache-Control: no-store`, `X-Robots-Tag: noindex`) |
@@ -1742,6 +1768,8 @@ WorkAnalytics/
 │  ├─ telephony-service.mjs   # живые линии/операторы/статусы/очереди Saby для «Телефонии»
 │  ├─ telephony-api.mjs       # API /api/telephony (кэш 30 с, ?force=1)
 │  ├─ works-api.mjs           # API /api/works: проработки проблемных чатов и их файлы
+│  ├─ escalation-analysis.mjs # вкладка «Проработки → Эскалация»: обращение Saby, скрипт, чат 1л, вердикт
+│  ├─ escalation-api.mjs      # API /api/escalation/analyze
 │  ├─ chat-task-runner.mjs    # фоновый анализ длительных чатов (> 20 мин)
 │  ├─ upload-history.mjs      # импорт исторических XML/XLS/XLSX/CSV и логи
 │  ├─ printed-chat-list.mjs   # разбор печатной формы Saby «Список чатов» + анализ чатов EventsList и эскалаций 2л

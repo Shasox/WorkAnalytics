@@ -8,6 +8,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { registerTasksApi } from './scripts/tasks-api.mjs';
 import { registerWorksApi } from './scripts/works-api.mjs';
+import { registerEscalationApi } from './scripts/escalation-api.mjs';
 import { registerTelephonyApi } from './scripts/telephony-api.mjs';
 import { loadChatLiveSlice } from './scripts/chats-live.mjs';
 
@@ -889,6 +890,8 @@ function dataApiPlugin() {
       registerTasksApi(server);
       // Задачи → Проработки: хранение в data/works/works.json, файлы в data/works/files/
       registerWorksApi(server);
+      // Проработки → Эскалация: разбор обращения Saby, скрипта и чата до 2л
+      registerEscalationApi(server);
       // Телефония: живые линии, операторы, статусы и очереди из Saby
       registerTelephonyApi(server);
 

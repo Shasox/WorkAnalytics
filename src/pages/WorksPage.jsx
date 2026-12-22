@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pencil, RefreshCw } from 'lucide-react';
+import { ClipboardList, Pencil, RefreshCw, ShieldAlert } from 'lucide-react';
 import { Card, CardHeader, EmptyState, PageHeader } from '../components/ui';
 import WorkEditor from '../components/WorkEditor';
+import EscalationAnalysisPanel from '../components/EscalationAnalysisPanel';
 import ChatOpenLink from '../components/ChatOpenLink';
+import { usePersistentState } from '../lib/persistentState';
 import { isChatUrl, isSameChatTarget, useLastOpenedChat } from '../lib/chatOpenTracker';
 import { fmtDate, fmtDateTime } from '../lib/format';
 import {
@@ -29,6 +31,7 @@ export default function WorksPage({ initialIndicator = '' }) {
   const [error, setError] = useState('');
   const [available, setAvailable] = useState(true);
   const [filter, setFilter] = useState(initialIndicator || 'all');
+  const [activeTab, setActiveTab] = usePersistentState('works.activeTab', 'works');
   const [editingId, setEditingId] = useState(null);
 
   const loadWorks = useCallback(async ({ silent = false } = {}) => {
@@ -56,8 +59,11 @@ export default function WorksPage({ initialIndicator = '' }) {
   }, [loadWorks]);
 
   useEffect(() => {
-    if (initialIndicator) setFilter(initialIndicator);
-  }, [initialIndicator]);
+    if (initialIndicator) {
+      setFilter(initialIndicator);
+      setActiveTab('works');
+    }
+  }, [initialIndicator, setActiveTab]);
 
   const counts = useMemo(() => {
     const map = {};
@@ -108,7 +114,7 @@ export default function WorksPage({ initialIndicator = '' }) {
       <PageHeader
         eyebrow="Задачи"
         title="Проработки"
-        subtitle="Проработки проблемных чатов по показателям МПСП: причина, мера, ссылки «Название — Ссылка» и файлы"
+        subtitle="Проработки проблемных чатов по показателям МПСП и отдельная вкладка «Эскалация» — анализ корректности передачи чата на 2-ю линию"
         actions={(
           <button
             type="button"
@@ -122,6 +128,30 @@ export default function WorksPage({ initialIndicator = '' }) {
         )}
       />
 
+      <div className="works-tabbar segmented" role="tablist" aria-label="Вкладки проработок">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'works'}
+          className={activeTab === 'works' ? 'is-active' : ''}
+          onClick={() => setActiveTab('works')}
+        >
+          <ClipboardList size={14} /> Проработки <span className="works-tab-count">{works.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'escalation'}
+          className={activeTab === 'escalation' ? 'is-active' : ''}
+          onClick={() => setActiveTab('escalation')}
+        >
+          <ShieldAlert size={14} /> Эскалация
+        </button>
+      </div>
+
+      {activeTab === 'escalation' ? (
+        <EscalationAnalysisPanel />
+      ) : (
       <Card className="table-card works-card">
         <CardHeader
           title={filterTitle}
@@ -344,6 +374,7 @@ export default function WorksPage({ initialIndicator = '' }) {
           </div>
         )}
       </Card>
+      )}
     </div>
   );
 }

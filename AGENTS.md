@@ -53,12 +53,13 @@
   `negativityRegulations.js`, `persistentState.js`, `constants.js`, `format.js`.
 - `src/components/` — `ui.jsx` (Card, StatCard, Badge, ChartTooltip и т.д. — переиспользовать),
   `Sidebar.jsx`, `PeriodRangePicker.jsx`, `MonthPeriodPicker.jsx`, `ChatOpenLink.jsx`,
-  `WorkEditor.jsx`, `NegativityReport.jsx`.
+  `WorkEditor.jsx`, `NegativityReport.jsx`, `EscalationAnalysisPanel.jsx` (вкладка «Эскалация»).
 - `scripts/` — сбор и обработка данных: `sync-data.mjs` (сборка `dataset.json`),
   `history.mjs` (история и чтение JSONL), `mpsp.mjs`, `kpi-sync.mjs`, `saby-*.mjs`,
   `chats-*.mjs`, `chat-timings.mjs`, `chat-arrivals.mjs`, `shifts.mjs`,
-  `upload-history.mjs`, `printed-chat-list.mjs`, `works-api.mjs`, `tasks-*.mjs`,
-  `negativity-analysis.mjs`, `telephony-*.mjs`, `sabydoc-builder.mjs`, `chats-report.mjs`.
+  `upload-history.mjs`, `printed-chat-list.mjs`, `works-api.mjs`, `escalation-analysis.mjs`,
+  `escalation-api.mjs`, `tasks-*.mjs`, `negativity-analysis.mjs`, `telephony-*.mjs`,
+  `sabydoc-builder.mjs`, `chats-report.mjs`.
 - `vite.config.js` — dev-API (`/api/*`), флаги фоновых задач, запуск синхронизаций и отчётов.
   При правке конфига Vite автоматически перезапускает dev-сервер.
 - `src/styles.css` — тёмная тема и вся компонентная вёрстка.
@@ -146,6 +147,14 @@
 
 - Проработки хранятся в `data/works/works.json` (API `/api/works`); по чату, аудиту FG или
   оценке CSAT повторная проработка не создаёт дубль — обновляется существующая.
+- «Проработки → вкладка Эскалация» (`EscalationAnalysisPanel.jsx`,
+  `POST /api/escalation/analyze`, `scripts/escalation-analysis.mjs`): разбор обращения
+  `online.saby.ru/doc/<uuid>` (поля «С чем обратился клиент», «Вид обращения», «Решение»,
+  «Дополнительные рекомендации», «Лента», чат `consultations/<uuid>`), скрипта
+  `ScriptRoute.Read` и диалога 1л до `line_transfer` на 2л; шаги берутся из поля
+  «Дополнительные рекомендации» (приоритет), иначе из обращения/ответа 2л. Анализ
+  локальный (без LLM), вердикт — «Не дошёл до решения по скрипту + рекомендации согласно
+  тексту взаимодействия 1л с клиентом».
 - Задачи «Негативы» — в `data/tasks/` (`scripts/tasks-service.mjs`,
   `negativity-analysis.mjs`, фоновый `chat-task-runner.mjs` для чатов >20 мин).
 

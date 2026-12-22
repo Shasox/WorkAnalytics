@@ -235,7 +235,7 @@ export function extractAssignedToQueueAt(result, chatUuid) {
  * Разбирает EventsList в компактный таймлайн служебных событий и сообщений
  * по конкретному чату (без чужих/старых чатов клиента).
  */
-export function extractChatEventData(result, chatUuid) {
+export function extractChatEventData(result, chatUuid, { includeText = false } = {}) {
   const target = String(chatUuid || '').trim().toLowerCase();
   const schemas = collectRecordSchemas(result);
   const names = Array.isArray(result?.s) ? result.s.map((c) => c?.n) : [];
@@ -396,6 +396,7 @@ export function extractChatEventData(result, chatUuid) {
           // другой линии к нашей сессии после передачи чата в другую линию.
           place: theme.personPlaceName ? String(theme.personPlaceName) : '',
           robot: Boolean(theme.personIsRobot),
+          ...(includeText ? { text: richNodePlainText(theme.text) } : {}),
         });
       }
     }
